@@ -53,7 +53,7 @@ version: "16"
 
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General-purpose assistant
     instruction: |
       Help the user accurately and concisely.
@@ -85,7 +85,7 @@ Use `root` for the entry agent unless the target runtime or invocation explicitl
 Use an inline model for a simple one-off configuration:
 
 ```yaml
-model: openai/gpt-5-mini
+model: openai/gpt-6.1-terra
 ```
 
 Use named models for reuse or custom settings:
@@ -94,8 +94,7 @@ Use named models for reuse or custom settings:
 models:
   primary:
     provider: openai
-    model: gpt-5-mini
-    temperature: 0.2
+    model: gpt-6.1-terra
 
 agents:
   root:
@@ -104,6 +103,8 @@ agents:
     instruction: |
       Implement and review code carefully.
 ```
+
+The bundled OpenAI examples use GPT-6.1 Terra, the [recommended replacement](https://developers.openai.com/api/docs/deprecations#upcoming-deprecations) for GPT-5 mini. For tool calling, use a current Docker Agent CLI that automatically routes GPT-6 models to the OpenAI Responses API. Leave `temperature` unset for reasoning models unless the selected model and reasoning effort explicitly support it. Use an `OPENAI_API_KEY` with access to the model.
 
 Custom providers define reusable connection defaults:
 
@@ -197,7 +198,7 @@ mcps:
 
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: Repository assistant
     instruction: |
       Research documentation and repository state before editing.
@@ -224,7 +225,7 @@ rag:
 
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: Documentation assistant
     instruction: |
       Ground answers in the indexed project documentation.

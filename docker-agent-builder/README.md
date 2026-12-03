@@ -268,6 +268,8 @@ The files under `assets/templates/` are starting points, not final configuration
 | `structured-output.yaml` | Agent response constrained by a JSON Schema. | `OPENAI_API_KEY` |
 | `read-only-review.yaml` | Path-confined, fail-closed local review baseline. | `OPENAI_API_KEY`, readable working directory |
 
+The OpenAI templates use `gpt-6.1-terra`. Use a current Docker Agent CLI with GPT-6 Responses API routing and an `OPENAI_API_KEY` with access to the model. If you copied an older template using `gpt-5-mini`, migrate before the [December 11, 2026 API shutdown](https://developers.openai.com/api/docs/deprecations#upcoming-deprecations).
+
 Copy a template, adapt its models, instructions, tools, paths, and permissions, then run full official validation.
 
 ## Official sources
