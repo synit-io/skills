@@ -4,7 +4,7 @@ version: "16"
 
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: Extractor that returns a predictable JSON object
     instruction: |
       Extract the requested fields from the user's input. Return only data that conforms

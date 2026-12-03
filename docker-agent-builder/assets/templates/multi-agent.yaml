@@ -5,8 +5,7 @@ version: "16"
 models:
   primary:
     provider: openai
-    model: gpt-5-mini
-    temperature: 0.2
+    model: gpt-6.1-terra
 
 agents:
   root:
