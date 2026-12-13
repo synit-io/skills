@@ -838,11 +838,19 @@ version: 16
         templates = SKILL_ROOT / "assets" / "templates"
         for name in ("minimal", "rag", "read-only-review", "reusable-mcp", "structured-output"):
             with self.subTest(template=name):
-                source = (templates / f"{name}.yaml").read_text(encoding="utf-8")
-                self.assertIn("model: openai/gpt-6.1-terra", source)
-        source = (templates / "multi-agent.yaml").read_text(encoding="utf-8")
-        self.assertIn("provider: openai\n    model: gpt-6.1-terra", source)
-        self.assertNotIn("temperature:", source)
+                path = templates / f"{name}.yaml"
+                config = validator.parse_yaml(path.read_text(encoding="utf-8"), str(path))
+                self.assertEqual(config["agents"]["root"]["model"], "openai/gpt-6.1-terra")
+
+        path = templates / "multi-agent.yaml"
+        config = validator.parse_yaml(path.read_text(encoding="utf-8"), str(path))
+        primary = config["models"]["primary"]
+        self.assertEqual(primary["provider"], "openai")
+        self.assertEqual(primary["model"], "gpt-6.1-terra")
+        self.assertNotIn("temperature", primary)
+        for name, agent in config["agents"].items():
+            with self.subTest(agent=name):
+                self.assertEqual(agent["model"], "primary")
 
     def test_bundled_templates_pass_core_validation_and_are_idempotent(self) -> None:
         templates = sorted((SKILL_ROOT / "assets" / "templates").glob("*.yaml"))
