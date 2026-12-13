@@ -45,6 +45,16 @@ each other; install only the ones you need.
 | [nexthink-campaign-translator](nexthink-campaign-translator/) | Add languages to a Nexthink campaign export JSON. The agent translates question and choice text; a Python helper writes the translation overlays, verifies that question IDs, `{{placeholders}}`, and the HTML structure (tags, attributes, `href` values) match the source, updates `multiLanguageInfo`, and repairs `INVALID` overlays. Supported languages come from a configurable allowlist. |
 | [optimize-ai-discovery](optimize-ai-discovery/) | Audit website content, llms.txt, and crawler policy with evidence. Includes offline HTML inspection, static/dynamic index generation, and robots.txt comparison tools. |
 
+### Skill selection examples
+
+| Skill | Use it for | Skip it for |
+| --- | --- | --- |
+| Docker Agent Builder | Review the permissions in Docker Agent YAML. | Review permissions in a Dockerfile. |
+| Humanize Website Content | Überarbeite die deutsche Produktseite und erhalte die technischen Angaben. | Prüfe nur die Regeln in robots.txt. |
+| Matrix42 | Summarize the journal of a Matrix42 ticket. | Rewrite a support reply without accessing tickets. |
+| Nexthink Campaign Translator | Add French to a Nexthink campaign JSON export. | Translate a standalone JSON localization file. |
+| Optimize AI Discovery | Check a crawler’s access to one URL in robots.txt. | Rewrite a German headline without a discovery audit. |
+
 ## Installation
 
 Every skills-compatible agent scans one or more directories for
@@ -234,8 +244,14 @@ python3 -m unittest discover -s optimize-ai-discovery/scripts -p 'test_*.py' -v
 ```
 
 Only `docker-agent-builder` requires additional Python dependencies;
-install its `scripts/requirements.txt` first. Each skill's instructions document
-its relevant checks.
+install its `scripts/requirements.txt` first. After changing Nexthink’s script or
+language registry, run its tests and `python3 -m py_compile nexthink-campaign-translator/scripts/add_translations.py`.
+
+To check documentation locally, run `python3 ../.github/check_skill.py` from a
+skill directory. This check uses `ruamel.yaml>=0.18,<0.19` from the Docker Agent
+requirements. It parses metadata, checks local resources in SKILL.md and
+compares Python example flags and Matrix42 command rows with CLI help.
+It does not run the examples or validate their input values.
 
 The [shared CI workflow](.github/workflows/skill-tests.yml) checks metadata,
 Python syntax, and tests for `humanize-website-content`, `m42sd-skill`,

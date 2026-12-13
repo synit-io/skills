@@ -24,22 +24,7 @@ Allowed languages come from `<skill-dir>/references/languages.json`. It is the s
 
 4. Protect every exact token matching `{{...}}` or `{...}` before translating. Put the exact token back in the same semantic location. This includes `{user}` and parameters inside HTML attributes such as `https://{{announcement_link}}`. Never translate, rename, or reformat protected tokens.
 
-5. Write a translation bundle next to the input file, for example `<input-stem>.translations.json`, with this shape:
-
-   ```json
-   {
-     "fr": {
-       "questions": {
-         "BASE_QUESTION_ID": {
-           "text": "<translated rich HTML>",
-           "choices": ["Translated choice 1", "Translated choice 2"]
-         }
-       }
-     }
-   }
-   ```
-
-   Include one question entry per base question, keyed by base question `id`; when a base question has no `id`, key it by its `number` as a string instead (the script generates the ID). Each choice may also be written as `{"text": "..."}`. Keep choice order identical to the base question. Do not put translation metadata, labels, `next`, or `value` fields in this bundle; the script rejects languages that were not requested and question keys that match no base question. Delete the bundle after a successful run, or pass `--translations-file -` to feed it through standard input instead.
+5. Prepare the [translation bundle](references/schema.md#translation-bundle-example) in memory. Include every question by ID or number, preserve choice order and omit metadata. Prefer standard input (`--translations-file -`). If needed, pass a user-approved bundle path instead.
 
 6. Run the helper from the user's working directory:
 
@@ -48,7 +33,7 @@ Allowed languages come from `<skill-dir>/references/languages.json`. It is the s
      --base-language de \
      --target-language fr \
      --target-language pl \
-     --translations-file campaign.translations.json \
+     --translations-file - \
      --output campaign.translated.json
    ```
 
@@ -57,13 +42,13 @@ Allowed languages come from `<skill-dir>/references/languages.json`. It is the s
    ```bash
    python3 <skill-dir>/scripts/add_translations.py campaign.json \
      --from-export-languages \
-     --translations-file campaign.translations.json \
+     --translations-file - \
      --output campaign.translated.json
    ```
 
-   Use `--in-place` instead of `--output` only when the user explicitly requests modifying the source file. It replaces the real file behind a symlink, keeps the file mode, and first copies the original to `<input>.bak` unless `--no-backup` is given.
+   Use `--in-place` instead of `--output` only when the user explicitly requests modifying the source file. It replaces the real file behind a symlink, keeps the file mode, and first copies the original to `<input>.bak` (then `.bak.1`, `.bak.2`, etc.) unless `--no-backup` is given.
 
-7. Review the helper output. Exit code 0 prints a JSON report to stdout; exit code 2 prints `error: ...` to stderr for any usage, encoding, or validation failure (nothing is written); exit code 1 with `error: unexpected ...` is an internal error worth reporting. The report contains `added`, `repaired_invalid`, `skipped_existing` (VALID overlays left untouched), `skipped_base_language`, `invalid_not_repaired` (INVALID overlays for languages that were not requested), `reconciled` (bookkeeping fixes made), `warnings`, `changed`, `output` (null when nothing changed and no file was written), `backup`, `target_languages`, `normalized_targets`, and `generated_ids`. The invariants (one translation question per base question, matching IDs, matching choice counts, identical HTML structure and attributes, preserved brace tokens, no duplicate languages, `status: "VALID"` on written overlays) are enforced by failing, not reported.
+7. Review the helper output. Exit code 0 prints a JSON report to stdout; exit code 2 prints `error: ...` to stderr for any usage, encoding, or validation failure (nothing is written); exit code 1 with `error: unexpected ...` is an internal error worth reporting. See the [report fields](references/schema.md#helper-report).
 
 ## Export rules
 
@@ -75,16 +60,6 @@ Allowed languages come from `<skill-dir>/references/languages.json`. It is the s
 - Parameters may be declared but unused. Do not invent parameter references or translate parameter names. Flag unused declarations in the final report.
 - Preserve editor HTML as authored. Some samples contain loose `<li>` elements, empty containers, `font-style:undefined`, and empty anchors; do not silently normalize these while adding translations.
 - The script reads UTF-8 (a byte-order mark is accepted and not written back) and writes UTF-8, keeping the input's indentation, ASCII escaping, and trailing newline. An unchanged export is not rewritten.
-
-## Testing
-
-Run regression tests after changing the script or `references/languages.json`:
-
-```bash
-cd <skill-dir>
-python3 -m unittest discover -s tests -v
-python3 -m py_compile scripts/add_translations.py
-```
 
 ## Completion
 

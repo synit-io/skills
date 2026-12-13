@@ -613,6 +613,11 @@ class ExpectedTimestampTests(unittest.TestCase):
         client = m42.Client("https://example.com", "token", configured_profile())
         common = {"CID": "c", "State": 202, "TimeStamp": "current"}
         commands = [
+            (m42.cmd_add_comment, SimpleNamespace(
+                ticket_number="INC123", internal=True, text="note", expected_timestamp="old")),
+            (m42.cmd_delete_journal, SimpleNamespace(
+                ticket_number="INC123", confirm=True, force=False,
+                journal_id=ACTIVITY_ID, expected_timestamp="old")),
             (m42.cmd_update_ticket, update_args(state="paused", expected_timestamp="old")),
             (m42.cmd_forward_ticket, SimpleNamespace(
                 ticket_number="INC123", target="support", to_role=True, comment=None,

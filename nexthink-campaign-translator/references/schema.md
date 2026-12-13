@@ -107,3 +107,22 @@ Observed campaign families:
 - `didyouknow_deepl`: `WORKFLOW`, mandatory, valid `en`, `fr`, `it`, and `pl` translations with five language links and a KBA link.
 - `driver_updates_available`: `REMEDIATION`, optional, valid English translation with two choices.
 - `translation_test`: `MANUAL`, mandatory, English base, two questions, and declared `fr`, `de`, and `pl` overlays whose question IDs match base IDs while text and choices are empty with `INVALID` status.
+
+## Translation bundle example
+
+```json
+{
+  "fr": {
+    "questions": {
+      "BASE_QUESTION_ID": {
+        "text": "<translated rich HTML>",
+        "choices": ["Translated choice 1", "Translated choice 2"]
+      }
+    }
+  }
+}
+```
+
+## Helper report
+
+The report contains `added`, `repaired_invalid`, `skipped_existing` (VALID overlays left untouched), `skipped_base_language`, `invalid_not_repaired` (INVALID overlays for languages that were not requested), `reconciled` (bookkeeping fixes made), `warnings`, `changed`, `output` (null when nothing changed and no file was written), `backup`, `target_languages`, `normalized_targets`, and `generated_ids`. The invariants (one translation question per base question, matching IDs, matching choice counts, identical HTML structure and attributes, preserved brace tokens, no duplicate languages, `status: "VALID"` on written overlays) are enforced by failing, not reported.

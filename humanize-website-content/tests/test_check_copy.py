@@ -81,6 +81,22 @@ class CheckCopyCliTests(unittest.TestCase):
             status = script.main()
         return status, stdout.getvalue(), stderr.getvalue()
 
+    def test_visible_html_filters_markup_and_keeps_source_lines(self):
+        html = ('<head><title>Entdecken Sie</title></head><!-- – -->\n'
+                '<script>–</script><style>–</style><pre><code>–</code></pre>\n'
+                '<p title="–">Entdecken <b>Sie</b> uns &mdash; hier.</p>')
+        status, stdout, stderr = self.run_main(["--visible-html", "-"], html)
+        self.assertEqual((status, stderr), (1, ""))
+        self.assertEqual(stdout.count("<stdin>:3:"), 2)
+        self.assertNotIn("<stdin>:1:", stdout)
+        self.assertNotIn("<stdin>:2:", stdout)
+
+    def test_visible_html_limits_directory_scan_to_html(self):
+        page = self.write("page.html", "<p>Ein Text.</p>")
+        other = self.write("page.md", "Entdecken Sie")
+        self.assertEqual(self.run_main(["--visible-html", page.parent])[0], 0)
+        self.assertEqual(self.run_main(["--visible-html", other])[0], 2)
+
     def test_clean_file_returns_zero_without_rewriting_it(self):
         page = self.write("page.md", "Grüße aus Köln.\r\n")
         original = page.read_bytes()

@@ -710,6 +710,18 @@ class AddTranslationsTests(unittest.TestCase):
             with self.assertRaisesRegex(script.TranslationError, "Output directory does not exist"):
                 script.write_json({"ok": False}, Path(directory) / "missing" / "output.json")
 
+    def test_repeated_backups_preserve_each_previous_export(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "campaign.json"
+            path.write_bytes(b"{}")
+            originals = {}
+            for version, suffix in enumerate((".bak", ".bak.1", ".bak.2")):
+                expected = path.resolve().with_name(path.name + suffix)
+                originals[expected] = path.read_bytes()
+                self.assertEqual(script.write_json({"v": version}, path, backup=True), expected)
+            for backup, original in originals.items():
+                self.assertEqual(backup.read_bytes(), original)
+
     def test_write_json_keeps_mode_follows_symlinks_and_backs_up(self):
         with tempfile.TemporaryDirectory() as directory:
             directory = Path(directory)

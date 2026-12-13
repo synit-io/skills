@@ -1,6 +1,6 @@
 ---
 name: docker-agent-builder
-description: Create, edit, migrate, repair, review, and validate Docker Agent configuration files written in YAML. Use for agent.yaml files, single-agent or multi-agent teams, models and providers, built-in toolsets, MCP definitions, RAG, commands, Docker Agent skills, permissions, hooks, structured output, budgets, flavors, runtime settings, or Docker Agent schema and startup errors. Do not use for Docker Compose or Dockerfiles unless the task also requires a Docker Agent configuration.
+description: Create, edit, migrate, repair, review or validate Docker Agent YAML. Use for Docker Agent schema or startup errors and Docker Agent configuration of teams, providers, MCP, RAG, permissions or hooks. Exclude generic model, permissions, Docker Compose and Dockerfile tasks unless they involve Docker Agent YAML.
 license: MIT
 ---
 
@@ -21,15 +21,15 @@ Commands use `python3` on Unix and macOS (`py -3` on Windows). Install the valid
 ## Workflow
 
 1. **Inspect** the request and existing files. Decide the operation: create, edit, migrate, repair, review, or diagnose.
-2. **Refresh sources** when network access is available (cheap; refreshes schema and `llms.txt`, policy in `references/source-manifest.md`). The validator refreshes the schema itself when its cache is older than 24 hours.
+2. **Reuse cached sources** per `references/source-manifest.md`. The validator handles schema freshness. Only fetch the documentation index when needed and missing or stale.
 
    ```bash
-   python3 <skill-dir>/scripts/refresh_official_sources.py
+   python3 <skill-dir>/scripts/refresh_official_sources.py --llms-only
    ```
 
 3. **Ground the design** with the pointer table below. Search the cached `llms.txt` for the official page of any uncommon or fast-moving feature.
 4. **Draft from the smallest valid structure**: `version` and `agents`, then only the sections the request needs. Reuse named `models`, `mcps`, `rag`, `commands`, `skills`, and `toolsets` for shared definitions. Start from `assets/templates/` when one fits, then adapt models, tools, paths, and instructions.
-5. **Validate** with the command for the operation (below). Fix every error and rerun until exit code `0`. Interpret results with `references/validation-contract.md`.
+5. **Validate** with the command for the operation (below). For authorized edits, fix errors and rerun. Report blockers. Interpret results with `references/validation-contract.md`.
 6. **Deliver** the YAML plus a compact note: schema source and version used, whether Docker dry-run passed, was skipped, or was environment-blocked, the explicit `${env...}` references, and which provider or runtime credentials must be configured. Never print secret values.
 
 ## Commands per operation

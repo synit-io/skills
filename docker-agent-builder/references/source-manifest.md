@@ -27,7 +27,7 @@ This section is the single definition of the cache refresh policy.
 
 - The local cache lives in `~/.cache/docker-agent-builder` (`--cache-dir` on both scripts). It holds `agent-schema.json`, `llms.txt`, and one `*.meta.json` record per file with `source`, `fetched_at`, `sha256`, `bytes`, and (for the schema) `latest_version`.
 - The validator refreshes `agent-schema.json` on its own: it reuses the cache while the record is younger than `--max-age` hours (default 24), downloads otherwise, and falls back to the cache with a warning when the download fails. `--refresh-schema` forces a download; `--offline` forbids one.
-- `llms.txt` is refreshed only by `scripts/refresh_official_sources.py`. Run it once at the start of a task when network access is available; it is cheap and refreshes both sources. If it fails, use the existing cache. If no cache exists, work from the bundled authoring guide and disclose that current official documentation was unavailable.
+- `llms.txt` is refreshed only by `scripts/refresh_official_sources.py`. When the index is needed, reuse it if fetched within 24 hours. Otherwise run the script with `--llms-only` if online. If it fails, use the existing cache. If no cache exists, work from the bundled authoring guide and disclose that current official documentation was unavailable.
 - A refresh that yields a different digest than the previously cached copy prints a notice with both digests and versions (the validator reports it as an `info` finding).
 - Release artifacts and the repository never contain these caches; each installation maintains its own. Do not replace official-source content with third-party summaries.
 

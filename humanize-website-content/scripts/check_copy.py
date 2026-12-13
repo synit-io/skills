@@ -13,6 +13,7 @@ import argparse
 import os
 import re
 import sys
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Iterable
 
@@ -115,6 +116,47 @@ def check_text(text: str, label: str) -> list[str]:
     return findings
 
 
+class VisibleHTML(HTMLParser):
+    """Collect prose by source line, keeping inline formatting transparent."""
+
+    excluded = {"head", "script", "style", "template", "code", "pre"}
+    blocks = {"p", "div", "br", "li", "section", "article", "td", "th",
+              "h1", "h2", "h3", "h4", "h5", "h6"}
+
+    def __init__(self):
+        super().__init__()
+        self.hidden = []
+        self.lines = {}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self.excluded:
+            self.hidden.append(tag)
+        elif tag in self.blocks and not self.hidden:
+            self.handle_data(" ")
+
+    def handle_endtag(self, tag):
+        if self.hidden and self.hidden[-1] == tag:
+            self.hidden.pop()
+        elif tag in self.blocks and not self.hidden:
+            self.handle_data(" ")
+
+    def handle_data(self, data):
+        if self.hidden:
+            return
+        for number, part in enumerate(data.split("\n"), self.getpos()[0]):
+            self.lines.setdefault(number, []).append(part)
+
+
+def check_html(text: str, label: str) -> list[str]:
+    parser = VisibleHTML()
+    parser.feed(text)
+    parser.close()
+    lines = [""] * max(parser.lines, default=0)
+    for number, fragments in parser.lines.items():
+        lines[number - 1] = " ".join("".join(fragments).split())
+    return check_text("\n".join(lines), label)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Prüft Website-Texte auf Gedankenstriche und typische KI-Floskeln."
@@ -124,7 +166,10 @@ def main() -> int:
         nargs="+",
         help="Dateien oder Verzeichnisse. Verwende '-' für stdin.",
     )
+    parser.add_argument("--visible-html", action="store_true",
+                        help="Nur HTML-Text prüfen (.html, .htm oder stdin)")
     args = parser.parse_args()
+    check = check_html if args.visible_html else check_text
 
     all_findings: list[str] = []
     errors: list[str] = []
@@ -134,7 +179,7 @@ def main() -> int:
 
     if "-" in args.paths:
         try:
-            all_findings.extend(check_text(sys.stdin.read(), "<stdin>"))
+            all_findings.extend(check(sys.stdin.read(), "<stdin>"))
             checked += 1
         except (UnicodeError, OSError) as exc:
             errors.append(f"stdin konnte nicht gelesen werden: {exc}")
@@ -145,6 +190,10 @@ def main() -> int:
                 try:
                     if not path.is_file():
                         raise OSError("Keine reguläre Datei")
+                    if args.visible_html and path.suffix.lower() not in {".htm", ".html"}:
+                        if Path(raw).is_file():
+                            errors.append(f"Keine HTML-Datei: {path}")
+                        continue
                     resolved = path.resolve()
                     if resolved in seen:
                         continue
@@ -157,7 +206,7 @@ def main() -> int:
                     errors.append(f"Datei konnte nicht gelesen werden: {path}: {exc}")
                     continue
                 checked += 1
-                all_findings.extend(check_text(text, str(path)))
+                all_findings.extend(check(text, str(path)))
         except OSError as exc:
             errors.append(f"Pfad konnte nicht geprüft werden: {raw}: {exc}")
 

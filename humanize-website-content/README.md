@@ -72,7 +72,9 @@ Fehler stehen auf stderr; mögliche Stiltreffer und die Zusammenfassung auf stdo
 
 ### Grenzen
 
-Der Prüfer untersucht Rohtext zeilenweise. Er parst weder HTML noch JSX, JSON oder Markdown und unterscheidet Prosa nicht von Code, Kommentaren, Attributen oder Zitaten. Über mehrere Zeilen oder Tags verteilte Floskeln werden nicht erkannt; Unicode-Escapes und HTML-Entities werden nicht dekodiert. Gedankenstriche in Zahlenbereichen oder geschützten Namen werden ebenfalls gemeldet. Prüfe Treffer redaktionell, statt sie automatisch zu ersetzen.
+Mit `python3 scripts/check_copy.py --visible-html page.html` prüfst du HTML-Dateien oder HTML über stdin (`-`). In Verzeichnissen berücksichtigt der Prüfer nur `.html` und `.htm`. Er ignoriert Attribute, Kommentare sowie `head`, `script`, `style`, `template`, `code` und `pre`. Er dekodiert HTML-Entities, verbindet Text über Inline-Tags und fasst Leerraum je Zeile zusammen. CSS und JavaScript wertet er nicht aus. Prüfe Metadaten und doppelte Leerzeichen im Standardmodus.
+
+Standardmäßig untersucht der Prüfer Rohtext zeilenweise. Er parst weder HTML noch JSX, JSON oder Markdown und unterscheidet Prosa nicht von Code, Kommentaren, Attributen oder Zitaten. Über mehrere Zeilen oder Tags verteilte Floskeln werden nicht erkannt; Unicode-Escapes und HTML-Entities werden nicht dekodiert. Gedankenstriche in Zahlenbereichen oder geschützten Namen werden ebenfalls gemeldet. Prüfe Treffer redaktionell, statt sie automatisch zu ersetzen.
 
 Ein Treffer beweist keinen KI-Ursprung. Exitcode `0` bestätigt weder inhaltliche Richtigkeit noch natürlichen Stil oder gültige Quellcodesyntax. Nutze zusätzlich die relevanten Projektprüfungen.
 

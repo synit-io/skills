@@ -892,13 +892,30 @@ def current_umask() -> int:
     return mask
 
 
+def backup_export(target: Path) -> Path:
+    """Reserve each backup exclusively so earlier exports survive repeated runs."""
+    index = 0
+    while True:
+        suffix = ".bak" if not index else f".bak.{index}"
+        path = target.with_name(target.name + suffix)
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            index += 1
+            continue
+        with os.fdopen(fd, "wb") as destination, target.open("rb") as source:
+            shutil.copyfileobj(source, destination)
+        shutil.copystat(target, path)
+        return path
+
+
 def write_json(
     data: Any, path: Path, style: JsonStyle = JsonStyle(), *, backup: bool = False
 ) -> Path | None:
     """Atomically write `data` as UTF-8 without a BOM; return the backup path, if any.
 
     Symlinks are followed so the real file is replaced, an existing file keeps
-    its permission bits, and `backup` first copies it to `<name>.bak`.
+    its permission bits, and `backup` first copies it to `<name>.bak` or the next free numbered backup.
     """
     payload = serialize_json(data, style)
     target = path.resolve()
@@ -922,8 +939,7 @@ def write_json(
         if target.exists():
             shutil.copymode(target, temporary_path)
             if backup:
-                backup_path = target.with_name(target.name + ".bak")
-                shutil.copy2(target, backup_path)
+                backup_path = backup_export(target)
         else:
             os.chmod(temporary_path, 0o666 & ~current_umask())
         os.replace(temporary_path, target)
@@ -973,7 +989,7 @@ def parse_args() -> argparse.Namespace:
     output.add_argument(
         "--in-place",
         action="store_true",
-        help="Replace input export atomically, keeping the original as <input>.bak",
+        help="Replace input export atomically, keeping the original as <input>.bak or the next numbered backup",
     )
     parser.add_argument(
         "--no-backup",

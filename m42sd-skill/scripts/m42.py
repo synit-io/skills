@@ -2268,6 +2268,8 @@ def cmd_add_comment(args):
         "ActivityAction": JOURNAL_COMMENT_ACTION,
         "VisibleInPortal": int(portal),
     }
+    if getattr(args, "expected_timestamp", None) is not None:
+        _check_expected_timestamp(args, _ticket_common_fragment(c, tn), tn)
     # Path B (no objects.Get/objects.Update needed): /api/journal/add creates the
     # linked entry, then a fragment PUT fills text and portal flag.
     # The two steps are NOT atomic: if the fill fails after the POST succeeded,
@@ -2777,6 +2779,8 @@ def cmd_delete_journal(args):
         fail(f"entry uses journal template ActivityAction={action!r} (a native or "
              "mapped audit entry, not an empty comment) — refusing to delete "
              "without --force")
+    if getattr(args, "expected_timestamp", None) is not None:
+        _check_expected_timestamp(args, _ticket_common_fragment(c, tn), tn)
     c.request("DELETE", f"/api/data/fragments/{DD_JOURNAL}/{args.journal_id}")
     out({"ok": True, "deleted": args.journal_id, "ticket": args.ticket_number})
 
@@ -3162,6 +3166,7 @@ def main():
                         "uses a native/mapped journal template (ActivityAction)")
     p.add_argument("--confirm", action="store_true",
                    help="required: deletion is irreversible")
+    _add_expected_timestamp(p)
     p.set_defaults(func=cmd_delete_journal)
 
     p = sub.add_parser("my-tickets",
@@ -3183,6 +3188,7 @@ def main():
                             help="keep internal")
     visibility.add_argument("--portal", action="store_true",
                             help="make visible in Self Service Portal")
+    _add_expected_timestamp(p)
     p.set_defaults(func=cmd_add_comment)
 
     p = sub.add_parser(

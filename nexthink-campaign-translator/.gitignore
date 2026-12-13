@@ -38,6 +38,7 @@ temp/
 *.swo
 *.log
 *.bak
+*.bak.[0-9]*
 *~
 .DS_Store
 *:Zone.Identifier
