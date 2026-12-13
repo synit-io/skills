@@ -85,7 +85,7 @@ FAKE_OPENAI_TOKEN = fake_secret("sk-", "abcdefghijklmnopqrstuvwxyz123456")
 
 
 def minimal_yaml(**overrides: str) -> str:
-    agent_lines = ["    model: openai/gpt-5-mini", "    description: General assistant"]
+    agent_lines = ["    model: openai/gpt-6.1-terra", "    description: General assistant"]
     for key, value in overrides.items():
         agent_lines.append(f"    {key}: {value}")
     return f"{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n  root:\n" + "\n".join(agent_lines) + "\n"
@@ -187,7 +187,7 @@ class GateTests(ValidatorTestCase):
   root:
     instruction: Answer clearly.
     description: General assistant
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
 version: 16
 """
         completed, payload, path, temporary = self.run_validator(text, "--fix")
@@ -198,7 +198,7 @@ version: 16
         self.assertTrue(payload["changed"])
         rendered = path.read_text(encoding="utf-8")
         self.assertTrue(rendered.startswith(SCHEMA_COMMENT + "\n\nversion: \"16\"\n"))
-        self.assertIn("agents:\n  root:\n    model: openai/gpt-5-mini\n    description: General assistant", rendered)
+        self.assertIn("agents:\n  root:\n    model: openai/gpt-6.1-terra\n    description: General assistant", rendered)
         self.assertTrue(rendered.endswith("\n"))
         self.assertFalse(any(line.rstrip() != line for line in rendered.split("\n")))
 
@@ -209,7 +209,7 @@ version: 16
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     model: {secret}
 """
         completed, payload, _, temporary = self.run_validator(text)
@@ -249,7 +249,7 @@ agents:
                 self.assert_issue(payload, "parse")
 
     def test_multiple_documents_fail_parse_gate(self) -> None:
-        text = f"{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n  root:\n    model: openai/gpt-5-mini\n---\nversion: \"16\"\n"
+        text = f"{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n  root:\n    model: openai/gpt-6.1-terra\n---\nversion: \"16\"\n"
         completed, payload, _, temporary = self.run_validator(text)
         self.addCleanup(temporary.cleanup)
         self.assertEqual(completed.returncode, 1)
@@ -274,7 +274,7 @@ agents:
         self.assertIn("&a", path.read_text(encoding="utf-8"))
 
     def test_flow_style_is_a_format_error_and_fix_repairs_it(self) -> None:
-        text = f"{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n  root: {{model: openai/gpt-5-mini, description: Flow}}\n"
+        text = f"{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n  root: {{model: openai/gpt-6.1-terra, description: Flow}}\n"
         completed, payload, path, temporary = self.run_validator(text)
         self.addCleanup(temporary.cleanup)
         self.assertEqual(completed.returncode, 1)
@@ -300,7 +300,7 @@ version: \"16\"
 unknown_section: true
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
 """
         completed, payload, _, temporary = self.run_validator(text)
         self.addCleanup(temporary.cleanup)
@@ -318,7 +318,7 @@ version: \"16\"
 models:
   primary:
     provider: openai
-    model: gpt-5-mini
+    model: gpt-6.1-terra
     max_tokens: {secret}
 agents:
   root:
@@ -346,10 +346,10 @@ agents:
 version: \"16\"
 agents:
   alpha:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     force_handoff: beta
   beta:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     force_handoff: alpha
 """
         completed, payload, _, temporary = self.run_validator(text)
@@ -406,7 +406,7 @@ version: \"16\"
 models:
   primary:
     provider: openai
-    model: gpt-5-mini
+    model: gpt-6.1-terra
     compaction_model: nope
     first_available:
       - primary
@@ -469,7 +469,7 @@ budgets:
   small: {{}}
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: Assistant
     toolsets:
       - type: mcp
@@ -518,7 +518,7 @@ agents:
 version: "16"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: File-aware assistant
     toolsets:
       - type: file
@@ -561,7 +561,7 @@ agents:
 version: "16"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: File-aware assistant
     toolsets:
       - type: filesystem
@@ -574,7 +574,7 @@ agents:
         self.assert_issue(payload, "unconstrained-filesystem")
 
     def test_bom_and_indentation_fail_then_fix(self) -> None:
-        text = f"﻿{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n    root:\n        model: openai/gpt-5-mini\n        description: General assistant\n"
+        text = f"﻿{SCHEMA_COMMENT}\n\nversion: \"16\"\nagents:\n    root:\n        model: openai/gpt-6.1-terra\n        description: General assistant\n"
         completed, payload, path, temporary = self.run_validator(text)
         self.addCleanup(temporary.cleanup)
         self.assertEqual(completed.returncode, 1)
@@ -637,7 +637,7 @@ agents:
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: Structured extractor
     structured_output:
       name: extraction
@@ -703,7 +703,7 @@ class FormatterTests(ValidatorTestCase):
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
 """
         path, _, temporary = self.roundtrip_fix(text)
@@ -784,7 +784,7 @@ agents:
 # Models section header
 models:
   primary:
-    model: gpt-5-mini
+    model: gpt-6.1-terra
     provider: openai
 
 mcps:
@@ -797,7 +797,7 @@ version: 16
         self.addCleanup(temporary.cleanup)
         rendered = path.read_text(encoding="utf-8")
         self.assertTrue(payload["changed"])
-        self.assertIn("# Models section header\nmodels:\n  primary:\n    provider: openai\n    model: gpt-5-mini\n", rendered)
+        self.assertIn("# Models section header\nmodels:\n  primary:\n    provider: openai\n    model: gpt-6.1-terra\n", rendered)
         self.assertIn("  root:\n    # model comment\n    model: primary   # eol comment\n    description: Lead\n    instruction: |\n      Do the thing.\n      # not a comment\n    toolsets:\n      # first toolset\n      - type: mcp\n        ref: docs\n      - type: think\n\n  helper:\n    model: primary\n    description: Helper\n", rendered)
         self.assertTrue(rendered.startswith(SCHEMA_COMMENT + "\n\nversion: \"16\"\n\n# Models section header\nmodels:\n"))
         self.assertIn("\nmcps:\n  docs:\n    ref: docker:context7\n\nagents:\n", rendered)
@@ -834,6 +834,16 @@ version: 16
                     validator.validate_file(args, self.core_schema_info())
             self.assertEqual(path.read_text(encoding="utf-8"), original)
 
+    def test_bundled_openai_templates_use_supported_default(self) -> None:
+        templates = SKILL_ROOT / "assets" / "templates"
+        for name in ("minimal", "rag", "read-only-review", "reusable-mcp", "structured-output"):
+            with self.subTest(template=name):
+                source = (templates / f"{name}.yaml").read_text(encoding="utf-8")
+                self.assertIn("model: openai/gpt-6.1-terra", source)
+        source = (templates / "multi-agent.yaml").read_text(encoding="utf-8")
+        self.assertIn("provider: openai\n    model: gpt-6.1-terra", source)
+        self.assertNotIn("temperature:", source)
+
     def test_bundled_templates_pass_core_validation_and_are_idempotent(self) -> None:
         templates = sorted((SKILL_ROOT / "assets" / "templates").glob("*.yaml"))
         self.assertGreaterEqual(len(templates), 5)
@@ -858,7 +868,7 @@ class SecurityTests(ValidatorTestCase):
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
     toolsets:
       - type: mcp
@@ -924,7 +934,7 @@ agents:
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
     toolsets:
       - type: mcp
@@ -953,7 +963,7 @@ agents:
 version: \"16\"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
     toolsets:
       - type: mcp
@@ -981,7 +991,7 @@ commands:
     rotate-token: Explain how to rotate a token safely.
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: The password reset assistant
     instruction: |
       When asked about an api_key, explain the process without revealing anything.
@@ -1016,7 +1026,7 @@ agents:
 version: "16"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
     toolsets:
       - type: mcp
@@ -1042,7 +1052,7 @@ providers:
     token_key: "${{env.INTERNAL_LLM_API_KEY}}"
 agents:
   root:
-    model: openai/gpt-5-mini
+    model: openai/gpt-6.1-terra
     description: General assistant
 """
         completed, payload, _, temporary = self.run_validator(text)
