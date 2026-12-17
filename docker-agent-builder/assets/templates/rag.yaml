@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
 
 version: "16"
 

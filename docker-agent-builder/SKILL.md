@@ -1,81 +1,47 @@
 ---
 name: docker-agent-builder
-description: Create, edit, migrate, repair, review or validate Docker Agent YAML. Use for Docker Agent schema or startup errors and Docker Agent configuration of teams, providers, MCP, RAG, permissions or hooks. Exclude generic model, permissions, Docker Compose and Dockerfile tasks unless they involve Docker Agent YAML.
+description: Create, edit, migrate, repair, review or validate Docker Agent YAML and diagnose startup errors. Use for agent design, model selection, team routing, tools, MCP, RAG, hooks, permissions, packaging and runtime integrations tied to Docker Agent.
 license: MIT
 ---
 
 # Docker Agent Builder
 
-Build Docker Agent configurations grounded in Docker's official repository, documentation, `llms.txt`, and current JSON Schema. Validation is part of authoring, not an optional review step.
+Start with the user's target Docker Agent version and the smallest applicable example. Keep the requested provider, behavior, permissions, comments and configuration version unless a change is part of the task. Explain changes and unresolved limits. Never put secrets in YAML or reports.
 
-Commands use `python3` on Unix and macOS (`py -3` on Windows). Install the validator's dependencies once, preferably in a virtual environment: `python3 -m pip install -r <skill-dir>/scripts/requirements.txt`.
+## Choose a target
 
-## Non-negotiable rules
+1. Honor an explicit `--schema-ref vX.Y.Z`. Otherwise use `--schema-ref installed` for a trusted local CLI or `--schema-ref latest` for [latest stable](https://github.com/docker/docker-agent/releases/latest). Reserve `--schema-ref main` for explicit preview requests. Omitting the selector keeps the [reviewed pin](references/source-manifest.md).
+2. Run `python3 <skill-dir>/scripts/validate_agent_yaml.py --schema-info` with that selector. Repeat the resolved tag on every command below. For latest or unreviewed targets, run `python3 <skill-dir>/scripts/check_drift.py` with the selected ref and reconcile [Docker Docs](https://docs.docker.com/ai/docker-agent/) with [feature coverage](references/coverage.md). Report unavailable sources and unreviewed features. Never assume compatibility or fall back to main. Use the target config version for new YAML.
+3. Follow [the authoring guide](references/authoring-guide.md) for field placement, reusable definitions and secret handling. Read [advanced configurations](references/advanced.md) for provider choices, context, delegation, evals, hooks, skills, MCP or hybrid retrieval. Read [runtime and distribution](references/runtime.md) for CLI modes, HCL boundaries, sandboxing, sessions, servers, SDKs and OCI. Keep user settings, CLI flags and agent fields separate.
+4. Choose a file under `assets/templates/`. Adapt only needed sections. Keep external effects disabled during inspection. Never guess a key or silently replace a feature when release, schema and runtime disagree.
 
-- Never invent a key, enum value, nesting pattern, or reference type.
-- Never write a secret value into YAML; use `${env.NAME}` (rules: `references/authoring-guide.md`, section 10).
-- Never silently change a prompt, provider, model, tool, permission, runtime setting, or `version`. Preserve user intent and comments when editing; report every change you make.
-- Use the latest configuration version advertised by the official schema for new files (`--schema-info` prints it). Do not bump `version` in an existing file unless the task is a migration.
-- Do not call a file valid until the validator completes official-schema validation with exit code `0`. A core-schema result is diagnostic only.
+## Validate through the saved file
 
-## Workflow
+Install `scripts/requirements.txt` in a virtual environment. Commands use `python3` (`py -3` on Windows). Use `--offline` with a populated cache. See [the validation contract](references/validation-contract.md) for exit codes and limitations.
 
-1. **Inspect** the request and existing files. Decide the operation: create, edit, migrate, repair, review, or diagnose.
-2. **Reuse cached sources** per `references/source-manifest.md`. The validator handles schema freshness. Only fetch the documentation index when needed and missing or stale.
-
-   ```bash
-   python3 <skill-dir>/scripts/refresh_official_sources.py --llms-only
-   ```
-
-3. **Ground the design** with the pointer table below. Search the cached `llms.txt` for the official page of any uncommon or fast-moving feature.
-4. **Draft from the smallest valid structure**: `version` and `agents`, then only the sections the request needs. Reuse named `models`, `mcps`, `rag`, `commands`, `skills`, and `toolsets` for shared definitions. Start from `assets/templates/` when one fits, then adapt models, tools, paths, and instructions.
-5. **Validate** with the command for the operation (below). For authorized edits, fix errors and rerun. Report blockers. Interpret results with `references/validation-contract.md`.
-6. **Deliver** the YAML plus a compact note: schema source and version used, whether Docker dry-run passed, was skipped, or was environment-blocked, the explicit `${env...}` references, and which provider or runtime credentials must be configured. Never print secret values.
-
-## Commands per operation
-
-`--docker-check auto` (the default) and `required` execute the Docker Agent CLI (`docker agent run <file> --dry-run`) against the file. Only do that for files you authored or trust.
-
-**Create, edit, migrate, repair** (formats the file in place; the formatter writes only when the rewrite verifiably preserves every value):
+**Create, edit, migrate or repair** an authorized file and recheck after fixing errors. Compare before and after a migration.
 
 ```bash
-python3 <skill-dir>/scripts/validate_agent_yaml.py <agent-file.yaml> --fix --schema-mode official --docker-check auto
+python3 <skill-dir>/scripts/validate_agent_yaml.py <agent-file.yaml> --fix --schema-mode official --docker-check off
 ```
 
-Add `--docker-check required` before claiming compatibility with an installed runtime; add `--offline` when working from an existing cache. For a migration, record `docker agent version`, validate before and after, and use `--schema <release-schema.json>` for the target release when available.
-
-**Review or diagnose** (no `--fix`, no runtime execution; a non-current `version` becomes a warning instead of an error so you never bump it just to get a pass):
+**Review or diagnose** without editing or invoking the runtime.
 
 ```bash
 python3 <skill-dir>/scripts/validate_agent_yaml.py <agent-file.yaml> --schema-mode official --docker-check off --allow-legacy-version --json
 ```
 
-Report findings by severity with exact YAML paths, impact, smallest fix, and verification criterion. Do not edit unless asked. For startup problems, first capture `docker agent version`, `docker agent doctor <file>`, and `docker agent debug config <file>` (when supported), then separate schema, configuration, credential, dependency, and runtime failures.
-
-**Diagnostic fallback without network or cache** (never sufficient for a validity claim):
+Report findings by priority, YAML path, impact and verification criterion. For trusted, isolated inputs only, verify the selected CLI separately. A dry-run initializes configuration and can start dependencies. Treat it as execution. Check version, working directory, hooks, external references and sandbox defaults first.
 
 ```bash
-python3 <skill-dir>/scripts/validate_agent_yaml.py <agent-file.yaml> --schema-mode core --docker-check off
+python3 <skill-dir>/scripts/validate_agent_yaml.py <agent-file.yaml> --schema-mode official --docker-check required --runtime-env-policy error
 ```
 
-Runtime dry-run failures that name a missing environment variable or API key are environment warnings, not configuration errors; report them as such instead of editing the file.
-
-## Read when
-
-| Situation | Read |
-| --- | --- |
-| Creating or restructuring content: document shape, agents, models, toolsets, MCP, RAG, secrets, formatting rules | `references/authoring-guide.md` |
-| Interpreting gates, result states, exit codes, or deciding whether a file is complete | `references/validation-contract.md` |
-| Cache refresh policy, source precedence, upstream provenance | `references/source-manifest.md` |
-| A feature not covered by the guide | the cached `llms.txt`, then the current official schema |
+Report target tag, coverage status, schema digest, config version, findings, dry-run status, explicit environment references and provider prerequisites by name. Require a trusted official-schema pass for a validity claim and a matching CLI pass for initialization. Disclose missing credentials, skipped checks and schema conflicts. A dry-run cannot prove inference, tool behavior or deployment.
 
 ## Resource map
 
-- `references/authoring-guide.md`, `references/validation-contract.md`, `references/source-manifest.md`: see the table above.
-- `references/upstream-mcp-definitions.yaml`: verbatim upstream example for reusable MCP definitions (an excerpt, not a complete agent file).
-- `references/core-schema.json`: conservative offline diagnostic schema; never the full official schema.
-- `references/THIRD_PARTY_NOTICES.md`, `references/docker-agent-LICENSE.txt`: upstream attribution and Apache License 2.0 text.
-- `assets/templates/`: minimal, multi-agent, reusable-MCP, RAG, structured-output, and read-only-review starting points.
-- `scripts/validate_agent_yaml.py`: formatter, official-schema validator, semantic linter, secret scanner, optional Docker dry-run gate (`--help` lists every flag; README.md documents them).
-- `scripts/refresh_official_sources.py`: refreshes the official schema and `llms.txt` cache.
-- `tests/test_validator.py`: offline regression tests (`python3 tests/test_validator.py`).
+- `references/coverage.md`, `references/authoring-guide.md`, `references/advanced.md` and `references/runtime.md` guide feature choices.
+- `references/source-manifest.md`, `references/validation-contract.md` and `scripts/refresh_official_sources.py` and `scripts/check_drift.py` govern source selection and checks. `references/core-schema.json` is diagnostic only.
+- `assets/templates/` includes local synthetic fixtures. `references/upstream-mcp-definitions.yaml` is a static-only adaptation. See `references/THIRD_PARTY_NOTICES.md` and `references/docker-agent-LICENSE.txt`.
+- `scripts/validate_agent_yaml.py` is the YAML entry point. Run `tests/test_validator.py` and `tests/test_versions.py` offline and `tests/check_release.py` with the reviewed schema as described in README.md.

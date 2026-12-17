@@ -1,0 +1,40 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+agents:
+  root:
+    model: ollama/fixture
+    description: Coordinate a local comparison
+    instruction: Delegate each comparison and collect the results.
+    sub_agents:
+      - compare
+    handoffs:
+      - summarize
+    toolsets:
+      - type: background_agents
+      - type: todo
+        shared: true
+
+  compare:
+    model: ollama/fixture
+    description: Compare two numbers from a synthetic record
+    instruction: Return the difference.
+    toolsets:
+      - type: calculator
+
+  summarize:
+    model: ollama/fixture
+    description: Present results
+    instruction: Return a single summary object.
+    structured_output:
+      name: summary
+      mode: tool
+      schema:
+        type: object
+        properties:
+          text:
+            type: string
+        required:
+          - text
+        additionalProperties: false

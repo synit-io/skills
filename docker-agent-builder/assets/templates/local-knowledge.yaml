@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+rag:
+  notes:
+    tool:
+      description: Search the synthetic notes
+    docs:
+      - ./docs
+    respect_vcs: true
+    indexing_timeout: 1m
+    strategies:
+      - type: bm25
+        limit: 3
+        chunking:
+          size: 400
+          overlap: 40
+    results:
+      deduplicate: true
+      limit: 2
+      include_score: true
+
+agents:
+  root:
+    model: ollama/fixture
+    description: Answer questions on synthetic fixture notes
+    instruction: Cite the file and only report values supported by the notes.
+    toolsets:
+      - type: rag
+        ref: notes

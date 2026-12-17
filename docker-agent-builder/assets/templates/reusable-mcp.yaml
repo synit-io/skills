@@ -1,30 +1,22 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
 
 version: "16"
 
 mcps:
-  docs:
-    ref: docker:context7
-
-  github:
-    ref: docker:github-official
+  notes:
+    remote:
+      url: "unix:///nonexistent/docker-agent-fixture.sock"
+      transport_type: streamable
     tools:
-      - get_file_contents
-      - search_repositories
-      - list_issues
-    env:
-      GITHUB_PERSONAL_ACCESS_TOKEN: "${env.GITHUB_PERSONAL_ACCESS_TOKEN}"
+      - read_note
+    defer: true
 
 agents:
   root:
     model: openai/gpt-6.1-terra
-    description: Repository assistant grounded in documentation and GitHub state
-    instruction: |
-      Research the documentation and repository before proposing changes.
-      Never expose credentials or make destructive changes without approval.
+    description: Inspect a synthetic note from an isolated MCP fixture
+    instruction: Summarize only the selected note.
+    readonly: true
     toolsets:
-      - type: think
       - type: mcp
-        ref: docs
-      - type: mcp
-        ref: github
+        ref: notes

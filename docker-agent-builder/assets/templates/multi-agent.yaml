@@ -1,4 +1,4 @@
-# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
 
 version: "16"
 
@@ -25,9 +25,8 @@ agents:
     model: primary
     description: Research specialist that gathers verifiable evidence
     instruction: |
-      Investigate the assigned question, record sources, and return concise findings.
+      Use the supplied text, cite the sections used, and return concise findings.
     toolsets:
-      - type: fetch
       - type: think
 
   reviewer:

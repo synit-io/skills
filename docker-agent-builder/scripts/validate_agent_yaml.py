@@ -23,7 +23,6 @@ import difflib
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import urllib.error
@@ -84,6 +83,7 @@ TOP_LEVEL_ORDER = [
     "metadata",
     "providers",
     "models",
+    "evaluators",
     "mcps",
     "rag",
     "commands",
@@ -109,6 +109,11 @@ AGENT_ORDER = [
     "sub_agents",
     "handoffs",
     "force_handoff",
+    "routing",
+    "add_date",
+    "add_environment_info",
+    "readonly",
+    "safety",
     "toolsets",
     "use_toolsets",
     "max_iterations",
@@ -116,10 +121,13 @@ AGENT_ORDER = [
     "max_consecutive_tool_calls",
     "max_old_tool_call_tokens",
     "max_tool_result_tokens",
-    "auto_compact",
+    "num_history_items",
+    "session_compaction",
     "compaction_threshold",
+    "compaction_threshold_tokens",
     "compaction_model",
     "add_prompt_files",
+    "add_prompt_files_depth",
     "commands",
     "use_commands",
     "skills",
@@ -147,15 +155,26 @@ MODEL_ORDER = [
     "thinking_budget",
     "task_budget",
     "provider_opts",
-    "fallback",
+    "track_usage",
+    "stream_idle_timeout",
     "routing",
     "first_available",
     "title_model",
     "compaction_model",
     "compaction_threshold",
+    "compaction_threshold_tokens",
+    "context_window",
     "capabilities",
+    "output_capabilities",
     "cost",
     "auth",
+]
+
+PROVIDER_ORDER = [
+    "provider", "api_type", "base_url", "token_key", "unload_api",
+    "temperature", "max_tokens", "top_p", "frequency_penalty", "presence_penalty",
+    "parallel_tool_calls", "thinking_budget", "task_budget", "provider_opts",
+    "track_usage", "compaction_model", "auth",
 ]
 
 TOOLSET_ORDER = [
@@ -178,6 +197,19 @@ TOOLSET_ORDER = [
     "readonly",
     "allow_list",
     "deny_list",
+    "allowed_domains",
+    "blocked_domains",
+    "allow_private_ips",
+    "allowed_servers",
+    "blocked_servers",
+    "file_types",
+    "timeout",
+    "max_output_bytes",
+    "escape_html",
+    "sudo_askpass",
+    "recall",
+    "shared",
+    "toon",
     "ignore_vcs",
     "post_edit",
     "defer",
@@ -201,7 +233,10 @@ TOOLSET_TYPES = {
     "background_jobs",
     "tasks",
     "plan",
-    "session_plan",
+    "calculator",
+    "random",
+    "datetime",
+    "environment",
     "session_context",
     "todo",
     "fetch",
@@ -219,34 +254,56 @@ TOOLSET_TYPES = {
     "webhook",
 }
 
+# pkg/model/provider/catalog/providers.json and pkg/modelsdev/store.go
 BUILTIN_PROVIDERS = {
-    "openai",
-    "anthropic",
-    "google",
     "amazon-bedrock",
-    "dmr",
-    "requesty",
-    "openrouter",
+    "anthropic",
+    "api-route",
+    "atlascloud",
     "azure",
-    "xai",
-    "ollama",
-    "mistral",
     "baseten",
-    "ovhcloud",
-    "groq",
-    "fireworks",
-    "deepseek",
     "cerebras",
-    "together",
-    "huggingface",
-    "moonshot",
-    "vercel",
-    "cloudflare-workers-ai",
-    "cloudflare-ai-gateway",
-    "nvidia",
-    "github-copilot",
     "chatgpt",
+    "cloudflare-ai-gateway",
+    "cloudflare-workers-ai",
+    "cloudgpu",
+    "daoxe",
+    "deepseek",
+    "dmr",
+    "fireworks-ai",
+    "github-copilot",
+    "google",
+    "groq",
+    "hopbase",
+    "huggingface",
+    "infer",
+    "lunaroute",
+    "minimax",
+    "mistral",
+    "moonshotai",
+    "morse",
+    "nebius",
+    "nvidia",
+    "obscurify",
+    "ollama",
+    "openai",
+    "opencode",
+    "opencode-go",
+    "openrouter",
+    "opper",
+    "orcarouter",
+    "ovhcloud",
+    "popnow",
+    "requesty",
+    "runcrate",
+    "straitly",
+    "togetherai",
+    "trustedrouter",
+    "uncensoredlabs",
+    "vercel",
+    "xai",
 }
+LEGACY_PROVIDERS = {"fireworks", "together", "moonshot", "opencode-zen"}
 
 SPECIAL_MODEL_REFS = {"auto"}
 ENV_REF_RE = re.compile(r"\$\{env\.([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -344,11 +401,14 @@ class SchemaInfo:
     warning: Optional[str] = None
     notice: Optional[str] = None
     cache_trusted: bool = True
+    schema_ref: Optional[str] = None
+    requested_ref: Optional[str] = None
 
 
 @dataclass
 class DockerCheck:
     status: str
+    cli_ref: Optional[str] = None
     command: Optional[list[str]] = None
     returncode: Optional[int] = None
     output: Optional[str] = None
@@ -435,7 +495,7 @@ def schema_toolset_types(schema: Mapping[str, Any]) -> tuple[set[str], str]:
     return set(TOOLSET_TYPES), "bundled"
 
 
-def read_official_cache(cache_dir: Path) -> Optional[tuple[dict[str, Any], bytes, dict[str, Any]]]:
+def read_official_cache(cache_dir: Path, url: str = OFFICIAL_SCHEMA_URL) -> Optional[tuple[dict[str, Any], bytes, dict[str, Any]]]:
     """Load the cached official schema; None when absent, ValidationIncomplete when corrupt."""
     cache_schema = cache_dir / sources.SCHEMA_FILENAME
     cache_meta = cache_dir / sources.SCHEMA_META_FILENAME
@@ -458,7 +518,7 @@ def read_official_cache(cache_dir: Path) -> Optional[tuple[dict[str, Any], bytes
         raise ValidationIncomplete(
             f"Cannot read cached official schema metadata: {exc}"
         ) from exc
-    if metadata.get("source") != OFFICIAL_SCHEMA_URL:
+    if metadata.get("source") != url:
         raise ValidationIncomplete(
             "Cached schema metadata does not name the official Docker Agent schema URL"
         )
@@ -480,6 +540,7 @@ def load_schema(
     timeout: float,
     max_age_hours: float = DEFAULT_MAX_CACHE_AGE_HOURS,
     cache_trusted: bool = True,
+    schema_ref: str = sources.REVIEWED_RELEASE,
 ) -> SchemaInfo:
     if schema_path is not None:
         try:
@@ -520,10 +581,11 @@ def load_schema(
     cache_schema = cache_dir / sources.SCHEMA_FILENAME
     cache_meta = cache_dir / sources.SCHEMA_META_FILENAME
 
+    url = sources.schema_url(schema_ref)
     cached: Optional[tuple[dict[str, Any], bytes, dict[str, Any]]] = None
     cache_error: Optional[str] = None
     try:
-        cached = read_official_cache(cache_dir)
+        cached = read_official_cache(cache_dir, url)
     except ValidationIncomplete as exc:
         cache_error = str(exc)
 
@@ -532,6 +594,7 @@ def load_schema(
         schema, data, metadata = cached
         return SchemaInfo(
             source_kind="official-cache",
+            schema_ref=schema_ref,
             source=str(cache_schema),
             sha256=sources.sha256_bytes(data),
             latest_version=schema_latest_version(schema),
@@ -550,8 +613,8 @@ def load_schema(
     fetch_error: Optional[str] = None
     if not offline:
         try:
-            data = sources.fetch_bytes(OFFICIAL_SCHEMA_URL, timeout)
-            schema = load_json_bytes(data, OFFICIAL_SCHEMA_URL)
+            data = sources.fetch_bytes(url, timeout)
+            schema = load_json_bytes(data, url)
             if not is_official_schema(schema):
                 raise ValidationIncomplete(
                     "Downloaded schema did not identify itself as Docker Agent Configuration"
@@ -565,10 +628,14 @@ def load_schema(
         else:
             metadata = sources.source_metadata(
                 data,
-                OFFICIAL_SCHEMA_URL,
+                url,
                 extra={"latest_version": schema_latest_version(schema)},
             )
             previous = cached[2] if cached is not None else sources.read_cached_metadata(cache_meta)
+            try:
+                sources.protect_reviewed_cache(previous, metadata)
+            except ValueError as exc:
+                raise ValidationIncomplete(str(exc)) from exc
             notice = sources.digest_change_notice(previous, metadata, label="official Docker Agent schema")
             warning: Optional[str] = None
             try:
@@ -581,7 +648,8 @@ def load_schema(
                 )
             return SchemaInfo(
                 source_kind="official-live",
-                source=OFFICIAL_SCHEMA_URL,
+                schema_ref=schema_ref,
+                source=url,
                 sha256=metadata["sha256"],
                 latest_version=metadata["latest_version"],
                 fetched_at=metadata["fetched_at"],
@@ -608,7 +676,7 @@ def load_schema(
     reason = "offline mode was requested" if offline else (fetch_error or "download failed")
     raise ValidationIncomplete(
         "The official Docker Agent schema is unavailable and no official cache exists; "
-        f"{reason}. Run scripts/refresh_official_sources.py with network access."
+        f"{reason}. Run scripts/refresh_official_sources.py --schema-only --schema-ref {schema_ref} with network access."
     )
 
 
@@ -625,6 +693,11 @@ def yaml_parser() -> Any:
     parser.width = 100
     parser.default_flow_style = False
     return parser
+
+
+def official_header(line: str) -> bool:
+    prefix = "# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/"
+    return bool(re.fullmatch(re.escape(prefix) + r"(?:main|v[0-9]+\.[0-9]+\.[0-9]+)/agent-schema\.json", line.strip()))
 
 
 def strip_schema_comment(text: str) -> str:
@@ -781,7 +854,7 @@ def expected_plain_after_fix(data: Any) -> Any:
     return expected
 
 
-def dump_yaml(data: Any) -> str:
+def dump_yaml(data: Any, schema_comment: str = OFFICIAL_SCHEMA_COMMENT) -> str:
     parser = yaml_parser()
     # Keep YAML 1.2 parsing semantics without emitting a document directive/header.
     parser.version = None
@@ -792,7 +865,7 @@ def dump_yaml(data: Any) -> str:
     body_lines = body.split("\n")
     while body_lines and not body_lines[-1].strip():
         body_lines.pop()
-    rendered = OFFICIAL_SCHEMA_COMMENT + "\n"
+    rendered = schema_comment + "\n"
     if body_lines:
         rendered += "\n" + "\n".join(body_lines) + "\n"
     return rendered
@@ -944,7 +1017,7 @@ def reorderable_blocks(data: Mapping[str, Any]) -> list[tuple[Any, list[str], bo
     blocks.extend((agent, AGENT_ORDER, False) for agent in mapping_values("agents"))
     for section, order in (
         ("models", MODEL_ORDER),
-        ("providers", MODEL_ORDER),
+        ("providers", PROVIDER_ORDER),
         ("mcps", TOOLSET_ORDER),
         ("toolsets", TOOLSET_ORDER),
     ):
@@ -1128,7 +1201,7 @@ def tab_lines(text: str, spans: list[ScalarSpan], content_lines: set[int]) -> li
     return result
 
 
-def format_issues(text: str, data: Any) -> list[Issue]:
+def format_issues(text: str, data: Any, schema_comment: str = OFFICIAL_SCHEMA_COMMENT) -> list[Issue]:
     issues: list[Issue] = []
     lines = text.split("\n")
     spans = scalar_spans(text)
@@ -1181,7 +1254,10 @@ def format_issues(text: str, data: Any) -> list[Issue]:
     if text and not text.endswith("\n"):
         issues.append(Issue("error", "format", "final-newline", "$", "Add one final newline."))
     first_nonempty = next((line for line in lines if line.strip()), "")
-    if first_nonempty.strip() != OFFICIAL_SCHEMA_COMMENT:
+    if first_nonempty.strip() != schema_comment and official_header(first_nonempty):
+        issues.append(Issue("warning", "format", "schema-ref-mismatch", "$",
+                            "Editor schema differs from validation target. Align the header or --schema-ref."))
+    elif first_nonempty.strip() != schema_comment:
         issues.append(
             Issue(
                 "error",
@@ -1375,6 +1451,19 @@ def validate_json_schema(data: Any, schema_info: SchemaInfo) -> list[Issue]:
     seen: set[tuple[str, str]] = set()
     schema_issue_count = 0
     for top_error in raw_errors:
+        # Keep the upstream failure. Its unrelated anyOf leaves ask for MCP
+        # fields even though this tool has no connection parameters.
+        if (top_error.validator == "anyOf"
+                and isinstance(top_error.instance, Mapping)
+                and top_error.instance.get("type") == "environment"
+                and top_error.schema is schema_info.schema.get("definitions", {}).get("Toolset")
+                and "environment" in schema_toolset_types(schema_info.schema)[0]):
+            issues.append(Issue(
+                "error", "schema", "toolset-schema-conflict", json_path(top_error.absolute_path),
+                "environment is enumerated but rejected by Toolset.anyOf. Check the target CLI "
+                "and schema separately. Do not invent extra connection fields.",
+            ))
+            continue
         candidates = list(leaf_schema_errors(top_error)) or [top_error]
         # Limit noisy oneOf/anyOf expansion while keeping actionable leaf errors.
         for error in candidates[:12]:
@@ -1459,6 +1548,10 @@ def check_model_ref(
     allow_bare_catalog_model: bool = False,
 ) -> None:
     if not isinstance(value, str) or not value.strip():
+        return
+    if "/" in value and not all(value.split("/", 1)):
+        issues.append(Issue("error", "semantic", "invalid-inline-model", json_path(path),
+                            "Inline models need both provider and model."))
         return
     if is_inline_model(value) or value in model_names:
         return
@@ -1570,16 +1663,154 @@ def check_instruction_path(
         )
 
 
-def force_handoff_cycles(agents: Mapping[str, Any]) -> list[list[str]]:
-    graph: dict[str, str] = {}
+def as_mapping(value: Any) -> Mapping[str, Any]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def as_list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
+def release_issues(data: Mapping[str, Any]) -> list[Issue]:
+    """Restrictions specific to the reviewed tag, deliberately skipped on main."""
+    issues: list[Issue] = []
+    providers = as_mapping(data.get("providers"))
+    for name, raw in as_mapping(data.get("evaluators")).items():
+        backend = as_mapping(raw).get("provider")
+        if not isinstance(backend, str):
+            continue
+        provider = as_mapping(providers.get(backend))
+        backend = provider.get("provider", backend)
+        if backend not in ("typesafe", "openai") or provider.get("api_type") or provider.get("auth"):
+            issues.append(Issue(
+                "error", "semantic", "evaluator-provider", json_path(("evaluators", name, "provider")),
+                "Use TypeSafe or OpenAI Decisions, directly or via a provider without auth or api_type.",
+            ))
+    for name, raw in as_mapping(data.get("agents")).items():
+        harness = as_mapping(as_mapping(raw).get("harness"))
+        kind = harness.get("type")
+        if (harness.get("effort") and kind not in ("claude-code", "command-code", "antigravity")
+                or (harness.get("agent") or harness.get("thinking")) and kind != "opencode"):
+            issues.append(Issue("error", "semantic", "harness-option", json_path(("agents", name, "harness")),
+                                "The selected harness does not support these options on this release."))
+    return issues
+
+
+def routing_issues(data: Mapping[str, Any]) -> list[Issue]:
+    """Cross-check local control flow that JSON Schema cannot resolve.
+
+    Follow pkg/config/latest/{routing,evaluators}.go. Only evaluator routes
+    actually selectable by their policy count as edges, plus their default.
+    """
+    issues: list[Issue] = []
+    agents = as_mapping(data.get("agents"))
+    evaluators = as_mapping(data.get("evaluators"))
+    selectors = ("before_agent_run", "after_agent_complete")
+    transitions: dict[str, set[str]] = {}
+
+    def error(path: tuple[Any, ...], code: str, message: str) -> None:
+        issues.append(Issue("error", "semantic", code, json_path(path), message))
+
+    for name, raw in evaluators.items():
+        evaluator = as_mapping(raw)
+        kind = evaluator.get("type")
+        choices = as_mapping(evaluator.get("choices"))
+        levels = as_list(evaluator.get("levels"))
+        if ((kind == "boolean" and (choices or levels))
+                or (kind == "choice" and (levels or not 2 <= len(choices) <= 255))
+                or (kind == "score" and (choices or not 2 <= len(levels) <= 10))):
+            error(("evaluators", name), "evaluator-shape",
+                  "Use 2–255 choices for choice, 2–10 levels for score, neither for boolean.")
+
+    for name, raw in agents.items():
+        agent = as_mapping(raw)
+        base = ("agents", name)
+        hooks = as_mapping(agent.get("hooks"))
+        routing = as_mapping(agent.get("routing"))
+        allowed = list_strings(routing.get("allowed_agents"))
+        default = routing.get("default_agent")
+        targets = transitions[str(name)] = set()
+        if any(hooks.get(event) for event in selectors):
+            if not allowed or agent.get("harness") is not None:
+                error(base + ("routing",), "routing-required",
+                      "Routing hooks need allowed_agents on a native agent.")
+        elif "routing" in agent:
+            error(base + ("routing",), "missing-routing-hook",
+                  "A standalone routing declaration needs before_agent_run or after_agent_complete.")
+        if hooks.get("after_agent_complete") and agent.get("force_handoff"):
+            error(base + ("force_handoff",), "routing-conflict",
+                  "Choose one completion mechanism: force_handoff or after_agent_complete.")
+        for index, target in enumerate(allowed):
+            if (target == name or target not in agents or target in allowed[:index]
+                    or "harness" in as_mapping(agents.get(target))):
+                error(base + ("routing", "allowed_agents", index), "invalid-route-target",
+                      "Use distinct local, non-harness agents other than the selector.")
+        if default is not None and default not in allowed:
+            error(base + ("routing", "default_agent"), "invalid-route-default",
+                  "The default must belong to allowed_agents.")
+
+        for event in (*selectors, "tool_guard"):
+            entries = as_list(hooks.get(event))
+            for i, entry in enumerate(entries):
+                path = base + ("hooks", event, i)
+                guard = event == "tool_guard"
+                definitions = as_list(as_mapping(entry).get("hooks")) if guard else [entry]
+                for j, definition in enumerate(definitions):
+                    hook = as_mapping(definition)
+                    here = path + ("hooks", j) if guard else path
+                    if hook.get("type") != "evaluator":
+                        if not guard:
+                            targets.update(allowed)
+                        continue
+                    ref = hook.get("evaluator")
+                    if not isinstance(ref, str) or ref not in evaluators:
+                        error(here + ("evaluator",), "unknown-evaluator",
+                              "Reference a declared top-level evaluator.")
+                        continue
+                    evaluator = as_mapping(evaluators[ref])
+                    choices = set(as_mapping(evaluator.get("choices")))
+                    if guard:
+                        if evaluator.get("type") == "boolean":
+                            choices = {"true", "false"}
+                        decisions = as_mapping(as_mapping(hook.get("evaluator_policy")).get("decisions"))
+                        if not choices or not decisions or set(decisions) - choices:
+                            error(here + ("evaluator_policy", "decisions"), "invalid-guard-decisions",
+                                  "Use outcomes of a boolean or choice evaluator.")
+                        continue
+                    if not isinstance(default, str) or not default:
+                        error(base + ("routing", "default_agent"), "missing-route-default",
+                              "An evaluator selector requires a default agent.")
+                    else:
+                        targets.add(default)
+                    routes = as_mapping(as_mapping(hook.get("routing_policy")).get("routes"))
+                    if evaluator.get("type") != "choice" or not choices or set(routes) != choices:
+                        error(here + ("routing_policy", "routes"), "routing-choices",
+                              "Map every choice of a choice evaluator exactly once.")
+                    for choice, target in routes.items():
+                        if target not in allowed:
+                            error(here + ("routing_policy", "routes", choice), "route-outside-allowlist",
+                                  "Route destination must belong to allowed_agents.")
+                        else:
+                            targets.add(target)
+
+    for cycle in transition_cycles(agents, transitions):
+        routed = any(b in transitions[a] for a, b in zip(cycle, cycle[1:]))
+        error(("agents",), "routing-cycle" if routed else "force-handoff-cycle",
+              ("Agent routing" if routed else "force_handoff") + " cycle detected: " + " -> ".join(cycle))
+    return issues
+
+
+def transition_cycles(agents: Mapping[str, Any], routes: dict[str, set[str]]) -> list[list[str]]:
+    graph: dict[str, set[str]] = {}
     names = {str(name) for name in agents.keys()}
     for raw_name, config in agents.items():
         name = str(raw_name)
         if not isinstance(config, Mapping):
             continue
         target = config.get("force_handoff")
+        graph[name] = routes[name] & names
         if isinstance(target, str) and target in names:
-            graph[name] = target
+            graph[name].add(target)
 
     cycles: list[list[str]] = []
     state: dict[str, int] = {}
@@ -1588,8 +1819,7 @@ def force_handoff_cycles(agents: Mapping[str, Any]) -> list[list[str]]:
     def visit(node: str) -> None:
         state[node] = 1
         stack.append(node)
-        target = graph.get(node)
-        if target is not None:
+        for target in sorted(graph.get(node, set())):
             if state.get(target, 0) == 0:
                 visit(target)
             elif state.get(target) == 1:
@@ -1671,7 +1901,8 @@ def model_section_issues(data: Mapping[str, Any], refs: ReferenceSets) -> list[I
             if not isinstance(model, Mapping):
                 continue
             provider = model.get("provider")
-            if isinstance(provider, str) and provider not in BUILTIN_PROVIDERS and provider not in refs.providers:
+            if (isinstance(provider, str) and provider not in refs.providers
+                    and provider.lower() not in BUILTIN_PROVIDERS | LEGACY_PROVIDERS):
                 issues.append(
                     Issue(
                         "warning",
@@ -1728,6 +1959,16 @@ def model_section_issues(data: Mapping[str, Any], refs: ReferenceSets) -> list[I
     return issues
 
 
+def skill_issues(value: Any, path: tuple[Any, ...], refs: ReferenceSets) -> list[Issue]:
+    issues: list[Issue] = []
+    for index, raw in enumerate(as_list(value)):
+        skill = as_mapping(raw)
+        for i, ref in enumerate(list_strings(skill.get("toolsets"))):
+            add_missing_reference(issues, path=path + (index, "toolsets", i),
+                                  kind="toolset", value=ref, available=refs.toolsets)
+    return issues
+
+
 def agent_issues(
     name: str,
     agent: Mapping[str, Any],
@@ -1738,6 +1979,15 @@ def agent_issues(
 ) -> list[Issue]:
     issues: list[Issue] = []
     base = ("agents", name)
+    issues.extend(skill_issues(agent.get("skills"), base + ("skills",), refs))
+    if "harness" in agent and (
+        "compaction_model" in agent or as_mapping(agent.get("structured_output")).get("mode") == "tool"
+    ):
+        issues.append(Issue("error", "semantic", "harness-runtime-conflict", json_path(base),
+                            "Harness agents cannot use compaction_model or tool-mode structured output."))
+    if "harness" in agent and (agent.get("toolsets") or agent.get("use_toolsets")):
+        issues.append(Issue("warning", "semantic", "harness-tools-ignored", json_path(base),
+                            "A harness supplies its own tools. Agent toolsets will be ignored."))
     description = agent.get("description")
     if not isinstance(description, str) or not description.strip():
         issues.append(
@@ -1961,6 +2211,22 @@ def semantic_issues(
         )
 
     issues.extend(model_section_issues(data, refs))
+    for section in ("models", "agents"):
+        for key, raw in as_mapping(data.get(section)).items():
+            item = as_mapping(raw)
+            if "compaction_threshold" in item and "compaction_threshold_tokens" in item:
+                issues.append(Issue("error", "semantic", "compaction-conflict",
+                                    json_path((section, key, "compaction_threshold_tokens")),
+                                    "Choose an absolute or fractional threshold at this level."))
+            if section == "models" and "first_available" in item:
+                conflicts = set(item) - {"first_available", "description"}
+                if conflicts:
+                    issues.append(Issue("error", "semantic", "first-available-conflict",
+                                        json_path((section, key, "first_available")),
+                                        "Put model settings on first_available candidates."))
+    for name, value in as_mapping(data.get("skills")).items():
+        issues.extend(skill_issues(value, ("skills", name), refs))
+
 
     for agent_name, agent in agents.items():
         name = str(agent_name)
@@ -1993,28 +2259,22 @@ def semantic_issues(
         for name, definition in mcps.items():
             if not isinstance(definition, Mapping):
                 continue
-            if not any(key in definition for key in ("ref", "command", "remote")):
+            if isinstance(definition.get("ref"), str) and not definition["ref"].startswith("docker:"):
+                issues.append(Issue("error", "semantic", "mcp-definition-ref",
+                                    json_path(("mcps", name, "ref")),
+                                    "A reusable MCP ref must name a docker: catalog entry."))
+            if sum(bool(definition.get(key)) for key in ("ref", "command", "remote")) != 1:
                 issues.append(
                     Issue(
                         "error",
                         "semantic",
                         "mcp-connection",
                         json_path(("mcps", str(name))),
-                        "Reusable MCP definition needs ref, command, or remote.",
+                        "Reusable MCP definition needs exactly one of ref, command, remote.",
                     )
                 )
 
-    for cycle in force_handoff_cycles(agents):
-        issues.append(
-            Issue(
-                "error",
-                "semantic",
-                "force-handoff-cycle",
-                "$.agents",
-                "force_handoff cycle detected: " + " -> ".join(cycle),
-            )
-        )
-
+    issues.extend(routing_issues(data))
     return issues
 
 
@@ -2056,14 +2316,20 @@ def validate_toolset_semantics(
         "model_picker": ("models",),
         "script": ("shell",),
     }
-    if tool_type == "mcp" and not any(key in toolset for key in ("ref", "command", "remote")):
+    if tool_type == "rag" and not (toolset.get("ref") or toolset.get("rag_config")):
+        issues.append(Issue("error", "semantic", "missing-rag-source", json_path(path),
+                            "RAG needs a local ref or inline rag_config."))
+    if tool_type == "fetch" and toolset.get("allowed_domains") and toolset.get("blocked_domains"):
+        issues.append(Issue("error", "semantic", "fetch-domain-conflict", json_path(path),
+                            "Choose allowed_domains or blocked_domains."))
+    if tool_type == "mcp" and sum(bool(toolset.get(k)) for k in ("ref", "command", "remote")) != 1:
         issues.append(
             Issue(
                 "error",
                 "semantic",
                 "mcp-connection",
                 json_path(path),
-                "MCP toolset needs ref, command, or remote.",
+                "MCP toolset needs exactly one of ref, command, remote.",
             )
         )
     if tool_type in {"filesystem", "file"} and not toolset.get("allow_list"):
@@ -2095,7 +2361,7 @@ def validate_toolset_semantics(
 
     ref = toolset.get("ref")
     if tool_type == "mcp" and isinstance(ref, str):
-        if not is_external_reference(ref) and ref not in mcp_names:
+        if not ref.startswith("docker:") and ref not in mcp_names:
             add_missing_reference(
                 issues,
                 path=path + ("ref",),
@@ -2104,7 +2370,7 @@ def validate_toolset_semantics(
                 available=mcp_names,
             )
     if tool_type == "rag" and isinstance(ref, str):
-        if not is_external_reference(ref) and ref not in rag_names:
+        if ref not in rag_names:
             add_missing_reference(
                 issues,
                 path=path + ("ref",),
@@ -2250,28 +2516,6 @@ def decode_output(value: Any) -> str:
     return str(value)
 
 
-def detect_docker_agent(timeout: float) -> Optional[list[str]]:
-    docker = shutil.which("docker")
-    if docker:
-        try:
-            result = subprocess.run(
-                [docker, "agent", "version"],
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                timeout=min(timeout, 15),
-                check=False,
-            )
-            if result.returncode == 0:
-                return [docker, "agent"]
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-    direct = shutil.which("docker-agent")
-    if direct:
-        return [direct]
-    return None
-
-
 def docker_dry_run(
     path: Path,
     *,
@@ -2282,8 +2526,8 @@ def docker_dry_run(
     if mode == "off":
         return DockerCheck(status="skipped"), []
 
-    prefix = detect_docker_agent(timeout)
-    if prefix is None:
+    detected = sources.probe_cli(timeout)
+    if detected is None:
         severity = "error" if mode == "required" else "warning"
         issue = Issue(
             severity,
@@ -2296,6 +2540,7 @@ def docker_dry_run(
 
     # An explicit directory prefix keeps a file name that starts with "-" from
     # being parsed as a CLI option.
+    prefix, cli_ref = detected
     command = prefix + ["run", f".{os.sep}{path.name}", "--dry-run"]
     try:
         result = subprocess.run(
@@ -2310,7 +2555,7 @@ def docker_dry_run(
     except subprocess.TimeoutExpired as exc:
         output = (decode_output(exc.stdout) + "\n" + decode_output(exc.stderr)).strip()
         return (
-            DockerCheck(status="timeout", command=command, output=output[-4000:] or None),
+            DockerCheck(status="timeout", cli_ref=cli_ref, command=command, output=output[-4000:] or None),
             [
                 Issue(
                     "error",
@@ -2323,12 +2568,13 @@ def docker_dry_run(
         )
     except OSError as exc:
         return (
-            DockerCheck(status="error", command=command, output=str(exc)),
+            DockerCheck(status="error", cli_ref=cli_ref, command=command, output=str(exc)),
             [Issue("error", "runtime", "docker-agent-exec", "$", str(exc))],
         )
 
     output = decode_output(result.stdout).strip()
     check = DockerCheck(
+        cli_ref=cli_ref,
         status="passed" if result.returncode == 0 else "failed",
         command=command,
         returncode=result.returncode,
@@ -2342,6 +2588,7 @@ def docker_dry_run(
         return (
             DockerCheck(
                 status="environment-blocked",
+                cli_ref=cli_ref,
                 command=command,
                 returncode=result.returncode,
                 output=check.output,
@@ -2409,6 +2656,9 @@ def deduplicate_issues(issues: Iterable[Issue]) -> list[Issue]:
 def schema_public_info(info: SchemaInfo) -> dict[str, Any]:
     return {
         "source_kind": info.source_kind,
+        "schema_ref": info.schema_ref,
+        "requested_ref": info.requested_ref,
+        "coverage": sources.coverage(info.schema_ref, info.sha256) if info.schema_ref else info.source_kind,
         "source": info.source,
         "sha256": info.sha256,
         "latest_version": info.latest_version,
@@ -2473,6 +2723,10 @@ def validate_file(args: argparse.Namespace, schema_info: SchemaInfo) -> Validati
         raise ValidationIncomplete(f"Cannot read YAML file {path}: {exc}") from exc
 
     issues: list[Issue] = []
+    if schema_info.schema_ref:
+        warning = sources.coverage_warning(schema_info.schema_ref, schema_info.sha256)
+        if warning:
+            issues.append(Issue("warning", "schema", "coverage-unreviewed", "$", warning))
     changed = False
     parse_source = original_text.removeprefix("\ufeff") if args.fix else original_text
     parse_text = strip_schema_comment(parse_source) if args.fix else parse_source
@@ -2494,10 +2748,17 @@ def validate_file(args: argparse.Namespace, schema_info: SchemaInfo) -> Validati
         issues.append(Issue("error", "yaml", "parse", "$", str(exc)))
         return early_report(path, schema_info, issues)
 
+    header = OFFICIAL_SCHEMA_COMMENT
+    if schema_info.schema_ref:
+        header = f"# yaml-language-server: $schema={sources.schema_url(schema_info.schema_ref)}"
+    else:
+        first_line = parse_source.lstrip().split("\n", 1)[0].strip()
+        if official_header(first_line):
+            header = first_line
     if args.fix:
         expected = expected_plain_after_fix(data)
         normalize_structure(data)
-        rendered = dump_yaml(data)
+        rendered = dump_yaml(data, header)
         try:
             rendered = reorder_rendered(rendered, str(path))
             data = parse_yaml(rendered, str(path))
@@ -2517,7 +2778,7 @@ def validate_file(args: argparse.Namespace, schema_info: SchemaInfo) -> Validati
     else:
         current_text = original_text
 
-    issues.extend(format_issues(current_text, data))
+    issues.extend(format_issues(current_text, data, header))
     issues.extend(validate_json_schema(data, schema_info))
     toolset_types, toolset_types_source = schema_toolset_types(schema_info.schema)
     if toolset_types_source != "schema":
@@ -2541,6 +2802,10 @@ def validate_file(args: argparse.Namespace, schema_info: SchemaInfo) -> Validati
     )
     secret_findings, required_env = security_issues(data)
     issues.extend(secret_findings)
+
+    if (schema_info.source_kind == "bundled-core" or
+            (schema_info.schema_ref and sources.coverage(schema_info.schema_ref, schema_info.sha256) == "reviewed")):
+        issues.extend(release_issues(data))
 
     if schema_info.warning:
         issues.append(
@@ -2587,6 +2852,10 @@ def validate_file(args: argparse.Namespace, schema_info: SchemaInfo) -> Validati
             environment_policy=args.runtime_env_policy,
         )
         issues.extend(docker_issues)
+        if docker_check.command and schema_info.schema_ref and schema_info.schema_ref != docker_check.cli_ref:
+            issues.append(Issue("warning", "runtime", "runtime-version-mismatch", "$",
+                                f"CLI release {docker_check.cli_ref or 'unknown'} does not establish "
+                                f"initialization against schema ref {schema_info.schema_ref}."))
 
     return ValidationReport(
         file=str(path),
@@ -2612,9 +2881,14 @@ def print_human(report: ValidationReport) -> None:
         "Schema: "
         f"{schema.get('source_kind')} (latest config version {latest}, sha256 {schema.get('sha256', '')[:12]})"
     )
+    if schema.get("schema_ref"):
+        print(f"Schema ref: {schema['schema_ref']}")
+        print(f"Feature coverage: {schema['coverage']}")
     print(f"Validation level: {report.validation_level}")
     print(f"Formatter changed file: {'yes' if report.changed else 'no'}")
     print(f"Docker dry-run: {report.docker.get('status')}")
+    if report.docker.get("cli_ref"):
+        print(f"CLI release: {report.docker['cli_ref']}")
     if report.required_environment:
         print("Explicit YAML environment references: " + ", ".join(report.required_environment))
     else:
@@ -2649,12 +2923,13 @@ def build_parser() -> argparse.ArgumentParser:
         default="official",
         help="Use the official schema (required for final validation) or bundled core diagnostic schema",
     )
+    parser.add_argument("--schema-ref", type=sources.schema_selector,
+                        help=f"Official tag vX.Y.Z, installed, latest or main preview (default: {sources.REVIEWED_RELEASE})")
     parser.add_argument("--schema", type=Path, help="Explicit JSON Schema file")
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=DEFAULT_CACHE_DIR,
-        help=f"Official source cache directory (default: {DEFAULT_CACHE_DIR})",
+        help=f"Official source cache directory (default: {DEFAULT_CACHE_DIR}/<tag>, parent for main)",
     )
     parser.add_argument(
         "--offline",
@@ -2730,13 +3005,19 @@ def check_dependencies() -> None:
 
 def print_schema_info(schema_info: SchemaInfo, as_json: bool) -> None:
     payload = schema_public_info(schema_info)
-    if schema_info.warning:
-        payload["warning"] = schema_info.warning
+    warnings = [schema_info.warning]
+    if schema_info.schema_ref:
+        warnings.append(sources.coverage_warning(schema_info.schema_ref, schema_info.sha256))
+    if any(warnings):
+        payload["warning"] = " ".join(filter(None, warnings))
     if schema_info.notice:
         payload["notice"] = schema_info.notice
     if as_json:
         print(json.dumps(payload, indent=2, sort_keys=True))
         return
+    if schema_info.schema_ref:
+        print(f"Schema ref: {schema_info.schema_ref}")
+        print(f"Feature coverage: {payload['coverage']}")
     print(f"Source kind: {payload['source_kind']}")
     print(f"Source: {payload['source']}")
     print(f"Official: {'yes' if payload['official'] else 'no'}")
@@ -2754,17 +3035,30 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if not args.schema_info and not args.file:
         parser.error("file is required unless --schema-info is used")
     if not args.schema_info:
+        if Path(args.file).suffix.lower() == ".hcl":
+            raise ValidationIncomplete(
+                "HCL requires the matching Docker Agent CLI. Do not format it with the YAML validator."
+            )
         check_dependencies()
 
+    if args.schema_ref and (args.schema is not None or args.schema_mode == "core"):
+        parser.error("--schema-ref requires official mode without --schema")
+    selector = args.schema_ref or sources.REVIEWED_RELEASE
+    try:
+        ref = sources.resolve_ref(selector, args.schema_timeout, offline=args.offline)
+    except ValueError as exc:
+        raise ValidationIncomplete(str(exc)) from exc
+    cache_dir = (args.cache_dir or sources.cache_for(ref)).expanduser()
     cache_trusted = True
     if args.file and args.schema_mode == "official" and args.schema is None:
         config_path = Path(args.file).expanduser()
-        if cache_dir_inside_config_tree(args.cache_dir, config_path):
+        if cache_dir_inside_config_tree(cache_dir, config_path):
             cache_trusted = False
 
     schema_info = load_schema(
         mode=args.schema_mode,
-        cache_dir=args.cache_dir.expanduser(),
+        cache_dir=cache_dir,
+        schema_ref=ref,
         schema_path=args.schema.expanduser() if args.schema else None,
         offline=args.offline,
         refresh=args.refresh_schema,
@@ -2772,6 +3066,8 @@ def run(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         max_age_hours=max(args.max_age, 0.0),
         cache_trusted=cache_trusted,
     )
+    if schema_info.schema_ref:
+        schema_info.requested_ref = selector
     if args.schema_info:
         print_schema_info(schema_info, args.json)
         return 0

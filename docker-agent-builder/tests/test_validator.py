@@ -39,7 +39,7 @@ import validate_agent_yaml as validator  # noqa: E402
 VALIDATOR = SCRIPTS / "validate_agent_yaml.py"
 SCHEMA_COMMENT = (
     "# yaml-language-server: $schema="
-    "https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json"
+    "https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json"
 )
 OFFICIAL_SCHEMA = {
     "title": "Docker Agent Configuration",
@@ -1109,7 +1109,7 @@ class RuntimeTests(ValidatorTestCase):
             }
             for mode, (status, codes) in cases.items():
                 with self.subTest(mode=mode), mock.patch.dict(os.environ, {"FAKE_AGENT_MODE": mode}), mock.patch.object(
-                    validator, "detect_docker_agent", return_value=prefix
+                    sources, "probe_cli", return_value=(prefix, sources.REVIEWED_RELEASE)
                 ):
                     check, issues = validator.docker_dry_run(config, mode="auto", timeout=10, environment_policy="warn")
                     self.assertEqual(check.status, status)
@@ -1119,19 +1119,19 @@ class RuntimeTests(ValidatorTestCase):
                     if check.output:
                         self.assertIn("args:run ./-leading-dash.yaml --dry-run", check.output)
             with mock.patch.dict(os.environ, {"FAKE_AGENT_MODE": "env"}), mock.patch.object(
-                validator, "detect_docker_agent", return_value=prefix
+                sources, "probe_cli", return_value=(prefix, sources.REVIEWED_RELEASE)
             ):
                 check, issues = validator.docker_dry_run(config, mode="auto", timeout=10, environment_policy="error")
                 self.assertEqual(check.status, "failed")
                 self.assertEqual([issue.code for issue in issues], ["docker-agent-dry-run"])
             with mock.patch.dict(os.environ, {"FAKE_AGENT_MODE": "timeout"}), mock.patch.object(
-                validator, "detect_docker_agent", return_value=prefix
+                sources, "probe_cli", return_value=(prefix, sources.REVIEWED_RELEASE)
             ):
                 check, issues = validator.docker_dry_run(config, mode="auto", timeout=1, environment_policy="warn")
                 self.assertEqual(check.status, "timeout")
                 self.assertEqual([issue.code for issue in issues], ["docker-agent-timeout"])
                 self.assertIn("partial output", check.output or "")
-            with mock.patch.object(validator, "detect_docker_agent", return_value=None):
+            with mock.patch.object(sources, "probe_cli", return_value=None):
                 check, issues = validator.docker_dry_run(config, mode="required", timeout=1, environment_policy="warn")
                 self.assertEqual(check.status, "unavailable")
                 self.assertEqual([issue.severity for issue in issues], ["error"])
@@ -1141,7 +1141,7 @@ class RuntimeTests(ValidatorTestCase):
         with tempfile.TemporaryDirectory() as directory:
             config = Path(directory) / "agent.yaml"
             config.write_text(minimal_yaml(), encoding="utf-8")
-            with mock.patch.object(validator, "detect_docker_agent", return_value=["fake"]), mock.patch.object(
+            with mock.patch.object(sources, "probe_cli", return_value=(["fake"], None)), mock.patch.object(
                 validator.subprocess, "run", side_effect=exc
             ):
                 check, issues = validator.docker_dry_run(config, mode="auto", timeout=1, environment_policy="warn")
@@ -1487,6 +1487,210 @@ class CommandLineTests(ValidatorTestCase):
                     check=False,
                 )
                 self.assertEqual(completed.returncode, 0, completed.stderr)
+
+
+class ReleaseTests(ValidatorTestCase):
+    def semantic(self, data: dict[str, Any]) -> dict[str, str]:
+        issues = validator.semantic_issues(
+            data, latest_version="16", allow_legacy_version=False,
+            config_dir=SKILL_ROOT, toolset_types=validator.TOOLSET_TYPES,
+        )
+        return {issue.code: issue.path for issue in issues}
+
+    def fixture(self, name: str) -> dict[str, Any]:
+        path = SKILL_ROOT / "assets" / "templates" / f"{name}.yaml"
+        return validator.to_plain(validator.parse_yaml(path.read_text(encoding="utf-8"), str(path)))
+
+    def check_directive(self, header: str, *options: str) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "agent.yaml"
+            original = minimal_yaml().replace(SCHEMA_COMMENT, header).replace('"16"', '"15"')
+            path.write_text(original, encoding="utf-8")
+            args = [str(path), *options, "--docker-check", "off", "--allow-legacy-version", "--json"]
+            for extra in ([], ["--fix"], []):
+                if extra:
+                    path.write_text(original.replace("version: ", "version:   "), encoding="utf-8")
+                code, out, _ = self.run_main(*args, *extra)
+                self.assertEqual(code, 0, out)
+                payload = json.loads(out)
+                self.assertEqual(payload["changed"], bool(extra))
+                self.assertNotIn("schema-ref-mismatch", {issue["code"] for issue in payload["issues"]})
+                self.assertEqual(path.read_text(encoding="utf-8"), original)
+
+    def test_explicit_tag_schema_preserves_pinned_directive_and_legacy_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            schema = Path(directory) / "release.json"
+            doc = dict(OFFICIAL_SCHEMA, properties={"version": {"enum": ["15", "16"]}})
+            schema.write_text(json.dumps(doc), encoding="utf-8")
+            header = "# yaml-language-server: $schema=" + sources.schema_url("v1.170.1")
+            self.check_directive(header, "--schema", str(schema), "--offline")
+
+    def test_preview_preserves_main_directive_and_legacy_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            doc = dict(OFFICIAL_SCHEMA, properties={"version": {"enum": ["15", "16"]}})
+            with mock.patch.object(refresher, "download", return_value=json.dumps(doc).encode()):
+                refresher.refresh_sources(cache_dir=Path(directory), vendor_dir=None, timeout=1,
+                                          schema_only=True, llms_only=False, schema_ref="main")
+            header = "# yaml-language-server: $schema=" + sources.schema_url("main")
+            self.check_directive(header, "--schema-ref", "main", "--cache-dir", directory, "--offline")
+
+    def test_hcl_is_never_rewritten_as_yaml(self) -> None:
+        text = (SKILL_ROOT / "assets/templates/local.hcl").read_text(encoding="utf-8")
+        result, _, path, temporary = self.run_validator(text, "--fix", filename="agent.hcl")
+        self.addCleanup(temporary.cleanup)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("HCL", result.stdout)
+        self.assertEqual(path.read_text(encoding="utf-8"), text)
+
+    def test_release_specific_evaluators_and_harness_options(self) -> None:
+        data = self.fixture("agent-routing")
+        self.assertEqual(validator.release_issues(data), [])
+        data["evaluators"]["classify"]["provider"] = "google"
+        data["agents"]["clarify"]["harness"] = {"type": "codex", "effort": "high"}
+        self.assertEqual({i.code for i in validator.release_issues(data)},
+                         {"evaluator-provider", "harness-option"})
+        data["providers"] = {"judge": {"provider": "openai", "token_key": "FIXTURE_KEY"}}
+        data["evaluators"]["classify"]["provider"] = "judge"
+        data["agents"]["clarify"]["harness"]["type"] = "claude-code"
+        self.assertEqual(validator.release_issues(data), [])
+        data["agents"]["clarify"]["structured_output"] = {"mode": "tool"}
+        self.assertIn("harness-runtime-conflict", self.semantic(data))
+
+    def test_ref_selection_does_not_mix_cache_sources(self) -> None:
+        self.assertNotEqual(sources.cache_for("main"), sources.cache_for(sources.REVIEWED_RELEASE))
+        for bad in ("../main", "latest", "v1.2", "v1.2.3/../main", "v1.2.3?x"):
+            with self.assertRaises(ValueError):
+                sources.schema_url(bad)
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory)
+            path = cache / "agent.yaml"
+            path.write_text(minimal_yaml(), encoding="utf-8")
+            self.write_official_cache(cache)
+            args = [str(path), "--cache-dir", directory, "--docker-check", "off", "--json"]
+            code, out, _ = self.run_main(*args, "--offline")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["schema"]["schema_ref"], "v1.171.0")
+            code, _, _ = self.run_main(*args, "--schema-ref", "main", "--offline")
+            self.assertEqual(code, 2)
+            with mock.patch.object(sources, "fetch_bytes", return_value=json.dumps(OFFICIAL_SCHEMA).encode()) as fetch:
+                code, out, _ = self.run_main(*args, "--schema-ref", "main", "--fix")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(fetch.call_args.args[0], sources.schema_url("main"))
+            self.assertIn(sources.schema_url("main"), path.read_text().splitlines()[0])
+            self.assertEqual(self.run_main(*args, "--offline")[0], 2)
+
+    def test_refresh_matches_validator_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(refresher, "download", return_value=json.dumps(OFFICIAL_SCHEMA).encode()) as get:
+                with redirect_stdout(io.StringIO()):
+                    result = refresher.main(["--schema-ref", "v1.170.1", "--schema-only", "--cache-dir", directory])
+                self.assertEqual(result, 0)
+                self.assertEqual(get.call_args.args[0], sources.schema_url("v1.170.1"))
+            code, out, _ = self.run_main("--offline", "--schema-ref", "v1.170.1",
+                                         "--cache-dir", directory, "--schema-info", "--json")
+            self.assertEqual(code, 0, out)
+            self.assertEqual(json.loads(out)["schema_ref"], "v1.170.1")
+
+    def test_release_toolsets_and_known_provider_aliases(self) -> None:
+        data = self.fixture("model-selection")
+        for provider in ("infer", "trustedrouter", "fireworks-ai", "togetherai", "moonshotai",
+                         "opencode-zen", "opencode", "minimax", "nebius"):
+            data["models"]["primary"]["provider"] = provider
+            self.assertNotIn("unverified-provider", self.semantic(data))
+        data["models"]["primary"]["provider"] = "fixture-only"
+        self.assertIn("unverified-provider", self.semantic(data))
+        data["agents"]["root"]["toolsets"] = [{"type": "session_plan"}]
+        self.assertIn("unknown-tool-type", self.semantic(data))
+        for kind in ("calculator", "random", "datetime", "environment"):
+            data["agents"]["root"]["toolsets"] = [{"type": kind}]
+            self.assertNotIn("unknown-tool-type", self.semantic(data))
+
+    def test_standalone_route_graph(self) -> None:
+        data = self.fixture("agent-routing")
+        self.assertEqual(self.semantic(data), {})
+        data["agents"]["summarize"]["force_handoff"] = "root"
+        self.assertIn("routing-cycle", self.semantic(data))
+        del data["agents"]["summarize"]["force_handoff"]
+        root = data["agents"]["root"]
+        root["routing"]["allowed_agents"] += ["root", "compare", "missing"]
+        self.assertIn("invalid-route-target", self.semantic(data))
+        root["routing"]["default_agent"] = "summarize"
+        self.assertIn("invalid-route-default", self.semantic(data))
+        del root["routing"]["default_agent"]
+        self.assertIn("missing-route-default", self.semantic(data))
+        root["hooks"]["after_agent_complete"] = root["hooks"].pop("before_agent_run")
+        root["force_handoff"] = "compare"
+        self.assertIn("routing-conflict", self.semantic(data))
+        del root["hooks"]
+        self.assertIn("missing-routing-hook", self.semantic(data))
+
+    def test_selector_uses_actual_routes_and_default_for_cycles(self) -> None:
+        data = self.fixture("agent-routing")
+        root = data["agents"]["root"]
+        root["routing"]["allowed_agents"].append("summarize")
+        del data["agents"]["compare"]["force_handoff"]
+        data["agents"]["summarize"]["force_handoff"] = "root"
+        self.assertNotIn("routing-cycle", self.semantic(data))
+        root["routing"]["default_agent"] = "summarize"
+        self.assertIn("routing-cycle", self.semantic(data))
+        root["routing"]["default_agent"] = "clarify"
+        root["hooks"]["before_agent_run"] = [{"type": "command"}]
+        self.assertIn("routing-cycle", self.semantic(data))
+
+    def test_evaluator_routing_and_guards(self) -> None:
+        data = self.fixture("agent-routing")
+        root = data["agents"]["root"]
+        hook = root["hooks"]["before_agent_run"][0]
+        hook["routing_policy"]["routes"] = {"complete": "unknown"}
+        self.assertIn("routing-choices", self.semantic(data))
+        self.assertIn("route-outside-allowlist", self.semantic(data))
+        hook["evaluator"] = "missing"
+        self.assertIn("unknown-evaluator", self.semantic(data))
+        del root["routing"]
+        self.assertIn("routing-required", self.semantic(data))
+        guard = {"type": "evaluator", "evaluator": "classify", "evaluator_policy": {
+            "decisions": {"incomplete": "ask"}, "min_probability": 0.9, "fallback": "deny"}}
+        root["hooks"] = {"tool_guard": [{"matcher": "calculate", "hooks": [guard]}]}
+        self.assertEqual(self.semantic(data), {})
+        data["evaluators"]["classify"]["type"] = "boolean"
+        self.assertIn("evaluator-shape", self.semantic(data))
+        del data["evaluators"]["classify"]["choices"]
+        self.assertIn("invalid-guard-decisions", self.semantic(data))
+        guard["evaluator_policy"]["decisions"] = {"false": "deny"}
+        self.assertEqual(self.semantic(data), {})
+
+    def test_model_and_skill_constraints(self) -> None:
+        data = self.fixture("model-selection")
+        data["models"]["available"]["temperature"] = 0.2
+        data["agents"]["root"]["compaction_threshold_tokens"] = 1200
+        data["models"]["primary"]["routing"][0]["model"] = "ollama/"
+        findings = self.semantic(data)
+        self.assertIn("first-available-conflict", findings)
+        self.assertIn("compaction-conflict", findings)
+        self.assertIn("invalid-inline-model", findings)
+        data = self.fixture("local-controls")
+        data["skills"]["checks"][0]["toolsets"] = ["missing"]
+        self.assertEqual(self.semantic(data)["unknown-toolset"], "$.skills.checks[0].toolsets[0]")
+
+    def test_mcp_and_rag_connection_rules(self) -> None:
+        data = self.fixture("reusable-mcp")
+        data["mcps"]["notes"]["ref"] = "another"
+        tools = data["agents"]["root"]["toolsets"]
+        tools.extend([{"type": "mcp", "ref": "wrong:catalog"},
+                      {"type": "mcp", "ref": "notes", "command": "fixture"},
+                      {"type": "rag", "ref": "unknown/path"}, {"type": "rag"},
+                      {"type": "fetch", "allowed_domains": ["a.invalid"], "blocked_domains": ["b.invalid"]}])
+        findings = self.semantic(data)
+        for code in ("mcp-definition-ref", "mcp-connection", "unknown-MCP", "unknown-RAG",
+                     "missing-rag-source", "fetch-domain-conflict"):
+            self.assertIn(code, findings)
+
+    def test_invalid_routing_values_fail_without_crashing(self) -> None:
+        text = minimal_yaml(routing="{}\n    hooks:\n      before_agent_run:\n        - type: evaluator")
+        result, payload, _, temporary = self.run_validator(text)
+        self.addCleanup(temporary.cleanup)
+        self.assertEqual(result.returncode, 1)
+        self.assert_issue(payload, "routing-required")
 
 
 class DocumentationConsistencyTests(unittest.TestCase):

@@ -1,0 +1,82 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+metadata:
+  description: Synthetic arithmetic fixture
+  version: "1.0.0"
+  tags:
+    - local
+
+commands:
+  review:
+    summarize:
+      description: Summarize the supplied figures
+      instruction: Summarize the figures in this conversation.
+
+skills:
+  checks:
+    - name: compare-values
+      description: Check two synthetic totals
+      instructions: Compare the two totals using only the supplied numbers.
+      context: fork
+      toolsets:
+        - math
+
+toolsets:
+  math:
+    type: calculator
+
+permissions:
+  deny:
+    - shell
+
+runtime:
+  safety: restricted
+  stream_idle_timeout: 45s
+
+budget:
+  max_tokens: 8000
+  max_time: 2m
+
+budgets:
+  checks:
+    max_tokens: 4000
+
+flavors:
+  concise:
+    agents:
+      root:
+        instruction+:
+          - Return one sentence.
+        welcome_message: Short answer
+  detailed:
+    agents:
+      root:
+        instruction+:
+          - Include both totals.
+        welcome_message: Totals first
+
+agents:
+  root:
+    model: ollama/fixture
+    description: Arithmetic practice on synthetic input
+    instruction:
+      - Work with the numbers provided by the user.
+      - State when a number is missing.
+    readonly: true
+    toolsets:
+      - type: datetime
+      - type: random
+    use_toolsets:
+      - math
+    max_iterations: 4
+    budgets:
+      - checks
+    max_tool_result_tokens: 256
+    session_compaction: true
+    compaction_threshold_tokens: 3000
+    use_commands:
+      - review
+    use_skills:
+      - checks

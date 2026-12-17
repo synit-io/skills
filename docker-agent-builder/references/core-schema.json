@@ -18,6 +18,7 @@
       "type": "object",
       "additionalProperties": {"$ref": "#/definitions/model"}
     },
+    "evaluators": {"type": "object", "additionalProperties": {"type": "object"}},
     "mcps": {
       "type": "object",
       "additionalProperties": {"$ref": "#/definitions/mcpDefinition"}
@@ -69,7 +70,7 @@
           "items": {"type": "string"}
         },
         "routing": {"type": "array"},
-        "fallback": {"type": "object"},
+        "fallback": false,
         "provider_opts": {"type": "object"}
       },
       "additionalProperties": true,
@@ -100,7 +101,7 @@
       "properties": {
         "model": {"type": "string"},
         "description": {"type": "string", "minLength": 1},
-        "instruction": {"type": "string"},
+        "instruction": {"oneOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
         "instruction_file": {
           "oneOf": [
             {"type": "string"},
@@ -108,9 +109,11 @@
           ]
         },
         "harness": {"type": "object"},
+        "fallback": {"type": "object"},
         "sub_agents": {"type": "array", "items": {"type": "string"}},
         "handoffs": {"type": "array", "items": {"type": "string"}},
         "force_handoff": {"type": "string"},
+        "routing": {"type": "object", "required": ["allowed_agents"]},
         "toolsets": {
           "type": "array",
           "items": {"$ref": "#/definitions/toolset"}
@@ -143,7 +146,7 @@
           "type": "string",
           "enum": [
             "mcp", "mcp_catalog", "script", "think", "memory", "filesystem", "file",
-            "shell", "background_jobs", "tasks", "plan", "session_plan",
+            "shell", "background_jobs", "tasks", "plan", "calculator", "random", "environment", "datetime",
             "session_context", "todo", "fetch", "api", "a2a", "lsp",
             "user_prompt", "openapi", "open_url", "model_picker",
             "background_agents", "scheduler", "rag", "git", "webhook"

@@ -1,0 +1,48 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+evaluators:
+  classify:
+    provider: typesafe
+    model: jev-latest
+    instructions: Does this synthetic record contain both quantities?
+    type: choice
+    choices:
+      complete: Both quantities are given.
+      incomplete: At least one quantity is missing.
+
+agents:
+  root:
+    model: ollama/fixture
+    description: Route synthetic records by completeness
+    routing:
+      allowed_agents:
+        - compare
+        - clarify
+      default_agent: clarify
+    hooks:
+      before_agent_run:
+        - type: evaluator
+          evaluator: classify
+          routing_policy:
+            routes:
+              complete: compare
+              incomplete: clarify
+            min_probability: 0.9
+
+  compare:
+    model: ollama/fixture
+    description: Compare the given values
+    instruction: Describe the difference.
+    force_handoff: summarize
+
+  clarify:
+    model: ollama/fixture
+    description: Request missing input
+    instruction: Ask for both values.
+
+  summarize:
+    model: ollama/fixture
+    description: Present the comparison
+    instruction: Summarize the comparison in one sentence.

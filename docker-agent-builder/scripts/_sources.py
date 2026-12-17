@@ -18,6 +18,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import shutil
 import ssl
 import subprocess
@@ -30,9 +31,95 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-OFFICIAL_SCHEMA_URL = (
-    "https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json"
-)
+REVIEWED_RELEASE = "v1.171.0"
+REVIEWED_SCHEMA_SHA256 = "04c80dbb3efd0d8da7af6c0b6ab7982f210250403d9020badc00c385e831abb8"
+REPO_API = "https://api.github.com/repos/docker/docker-agent"
+LATEST_URL = REPO_API + "/releases/latest"
+TAG_PATTERN = r"v[0-9]+\.[0-9]+\.[0-9]+"
+
+
+def schema_ref(ref: str) -> str:
+    if ref != "main" and not re.fullmatch(TAG_PATTERN, ref):
+        raise ValueError("Expected a release tag vX.Y.Z or main")
+    return ref
+
+
+def schema_selector(value: str) -> str:
+    return value if value in ("latest", "installed") else schema_ref(value)
+
+
+def probe_cli(timeout: float) -> Optional[tuple[list[str], Optional[str]]]:
+    """Use plugin precedence. Never infer a release from dev or prerelease output."""
+    for executable, suffix in (("docker", ["agent"]), ("docker-agent", [])):
+        path = shutil.which(executable)
+        if not path:
+            continue
+        prefix = [path, *suffix]
+        try:
+            result = subprocess.run(
+                [*prefix, "version"], capture_output=True, text=True, errors="replace",
+                timeout=min(timeout, 15), check=False,
+                env=dict(os.environ, TELEMETRY_ENABLED="false", DOCKER_AGENT_AUTO_INSTALL="false",
+                         DOCKER_AGENT_AUTO_UPDATE="false", DOCKER_AGENT_NO_TOKEN_EXCHANGE="1"),
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        if result.returncode == 0:
+            match = re.search(rf"^docker(?: |-)agent version ({TAG_PATTERN})[ \t\r]*$",
+                              result.stdout, re.MULTILINE)
+            return prefix, match[1] if match else None
+    return None
+
+
+def resolve_ref(selector: str, timeout: float, *, offline: bool = False) -> str:
+    """Only concrete refs may reach schema URLs, editor comments or cache paths."""
+    if selector == "installed":
+        detected = probe_cli(timeout)
+        if not detected or not detected[1]:
+            raise ValueError("No exact installed Docker Agent release detected. Use --schema-ref vX.Y.Z.")
+        return detected[1]
+    if selector != "latest":
+        return schema_ref(selector)
+    if offline:
+        raise ValueError("Cannot discover latest offline. Pin a cached release with --schema-ref vX.Y.Z.")
+    try:
+        release = json.loads(fetch_bytes(LATEST_URL, timeout))
+    except (ValueError, OSError) as exc:
+        raise ValueError(f"Cannot read latest stable Docker Agent release at {LATEST_URL}: {exc}") from exc
+    tag = release.get("tag_name") if isinstance(release, dict) else None
+    if (not isinstance(tag, str) or not re.fullmatch(TAG_PATTERN, tag)
+            or release.get("draft") is not False or release.get("prerelease") is not False
+            or release.get("html_url") != f"https://github.com/docker/docker-agent/releases/tag/{tag}"):
+        raise ValueError(f"Missing or invalid stable release metadata at {LATEST_URL}. Pin an exact tag.")
+    return tag
+
+
+def coverage(ref: str, digest: str) -> str:
+    if ref == "main":
+        return "preview"
+    if ref == REVIEWED_RELEASE and digest == REVIEWED_SCHEMA_SHA256:
+        return "reviewed"
+    return "unreviewed"
+
+
+def coverage_warning(ref: str, digest: str) -> Optional[str]:
+    status = coverage(ref, digest)
+    if status == "reviewed":
+        return None
+    return (f"{ref} schema {digest[:12]} is {status}. Feature coverage and semantic checks "
+            f"were reviewed for {REVIEWED_RELEASE} ({REVIEWED_SCHEMA_SHA256[:12]}). "
+            "Check the target documentation and CLI before claiming compatibility.")
+
+
+def schema_url(ref: str) -> str:
+    return f"https://raw.githubusercontent.com/docker/docker-agent/{schema_ref(ref)}/agent-schema.json"
+
+
+def cache_for(ref: str) -> Path:
+    return DEFAULT_CACHE_DIR if ref == "main" else DEFAULT_CACHE_DIR / schema_ref(ref)
+
+
+OFFICIAL_SCHEMA_URL = schema_url(REVIEWED_RELEASE)
 OFFICIAL_LLMS_URL = "https://docker.github.io/docker-agent/llms.txt"
 DEFAULT_CACHE_DIR = Path.home() / ".cache" / "docker-agent-builder"
 
@@ -172,6 +259,14 @@ def cache_age_hours(metadata: Mapping[str, Any], *, now: Optional[datetime] = No
     return (current - fetched).total_seconds() / 3600.0
 
 
+def protect_reviewed_cache(previous: Optional[Mapping[str, Any]], current: Mapping[str, Any]) -> None:
+    """Do not replace a known-good release snapshot with unexpected bytes at its tag."""
+    if (previous and previous.get("source") == current.get("source") == OFFICIAL_SCHEMA_URL
+            and previous.get("sha256") == REVIEWED_SCHEMA_SHA256 != current.get("sha256")):
+        raise ValueError(f"Schema digest at {REVIEWED_RELEASE} changed. Keeping reviewed cache. "
+                         "Investigate with scripts/check_drift.py before updating.")
+
+
 def digest_change_notice(
     previous: Optional[Mapping[str, Any]],
     current: Mapping[str, Any],
@@ -262,6 +357,7 @@ def _fetch_with_curl(
         result = subprocess.run(
             [
                 curl,
+                "--disable",
                 "--fail",
                 "--silent",
                 "--show-error",

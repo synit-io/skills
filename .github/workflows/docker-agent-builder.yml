@@ -14,7 +14,7 @@ on:
       - "docker-agent-builder/**"
       - ".github/workflows/docker-agent-builder.yml"
   schedule:
-    # Weekly drift check against the upstream Docker Agent schema.
+    # Check stable releases, tracked sources and the coverage matrix each week.
     - cron: "17 5 * * 1"
   workflow_dispatch:
 
@@ -48,8 +48,9 @@ jobs:
           python -m compileall -q scripts tests
           python scripts/validate_agent_yaml.py --help >/dev/null
           python scripts/refresh_official_sources.py --help >/dev/null
+          python scripts/check_drift.py --help >/dev/null
       - name: Run validator tests
-        run: python tests/test_validator.py
+        run: python -m unittest discover -s tests -v
       - name: Validate templates with bundled core schema
         run: |
           set -euo pipefail
@@ -59,10 +60,26 @@ jobs:
               --docker-check off
           done
 
-  # Needs the network and tracks upstream `main`. A failure here means the
-  # upstream schema moved; it does not block pull requests.
+  # Public read-only requests. Never adopt a release or regenerate the matrix here.
+  release-drift:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Compare latest stable release with reviewed coverage
+        working-directory: docker-agent-builder
+        run: python3 -B scripts/check_drift.py --schema-ref latest --json
+
+  # Release checks and main drift use separate caches.
   official-schema:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        ref: [v1.171.0, main]
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:
@@ -80,13 +97,18 @@ jobs:
         run: |
           python scripts/refresh_official_sources.py \
             --schema-only \
+            --schema-ref "${{ matrix.ref }}" \
             --cache-dir "$RUNNER_TEMP/docker-agent-builder-cache"
+      - name: Check reviewed schema inventory and known conflicts
+        if: matrix.ref != 'main'
+        run: python tests/check_release.py --cache-dir "$RUNNER_TEMP/docker-agent-builder-cache"
       - name: Validate templates with official schema (offline, cached)
         run: |
           set -euo pipefail
           for file in assets/templates/*.yaml; do
             python scripts/validate_agent_yaml.py "$file" \
               --schema-mode official \
+              --schema-ref "${{ matrix.ref }}" \
               --offline \
               --docker-check off \
               --cache-dir "$RUNNER_TEMP/docker-agent-builder-cache"

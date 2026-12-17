@@ -20,7 +20,6 @@ if str(SCRIPT_DIR) not in sys.path:
 
 import _sources as sources  # noqa: E402
 
-SCHEMA_URL = sources.OFFICIAL_SCHEMA_URL
 LLMS_URL = sources.OFFICIAL_LLMS_URL
 DEFAULT_CACHE_DIR = sources.DEFAULT_CACHE_DIR
 
@@ -50,6 +49,7 @@ def refresh_sources(
     timeout: float,
     schema_only: bool,
     llms_only: bool,
+    schema_ref: str = sources.REVIEWED_RELEASE,
 ) -> dict[str, Any]:
     """Download the requested sources, then replace the cache files atomically.
 
@@ -59,11 +59,12 @@ def refresh_sources(
     prepared: list[tuple[str, bytes, dict[str, Any], str, str]] = []
 
     if not llms_only:
-        schema_bytes = download(SCHEMA_URL, timeout)
+        url = sources.schema_url(schema_ref)
+        schema_bytes = download(url, timeout)
         _, version = validate_schema(schema_bytes)
         metadata = sources.source_metadata(
             schema_bytes,
-            SCHEMA_URL,
+            url,
             extra={"latest_version": version},
         )
         prepared.append(
@@ -87,6 +88,10 @@ def refresh_sources(
     notices: list[str] = []
     for name, data, metadata, data_name, metadata_name in prepared:
         previous = sources.read_cached_metadata(cache_dir / metadata_name)
+        if name == "schema":
+            sources.protect_reviewed_cache(previous, metadata)
+            if vendor_dir:
+                sources.protect_reviewed_cache(sources.read_cached_metadata(vendor_dir / metadata_name), metadata)
         notice = sources.digest_change_notice(previous, metadata, label=f"official {name} source")
         if notice:
             notices.append(notice)
@@ -107,14 +112,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--cache-dir",
         type=Path,
-        default=DEFAULT_CACHE_DIR,
-        help=f"Cache destination (default: {DEFAULT_CACHE_DIR})",
+        help=f"Cache destination (default: {DEFAULT_CACHE_DIR}/<tag>, parent for main)",
     )
     parser.add_argument(
         "--vendor-dir",
         type=Path,
         help="Optionally copy refreshed sources into a directory for an audited snapshot",
     )
+    parser.add_argument("--schema-ref", type=sources.schema_selector, default=sources.REVIEWED_RELEASE,
+                        help="Official tag vX.Y.Z, installed, latest or main preview (default: %(default)s)")
     parser.add_argument("--timeout", type=float, default=30.0, help="Download timeout in seconds")
     selection = parser.add_mutually_exclusive_group()
     selection.add_argument("--schema-only", action="store_true", help="Refresh only agent-schema.json")
@@ -125,16 +131,25 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Optional[list[str]] = None) -> int:
     args = build_parser().parse_args(argv)
-    cache_dir = args.cache_dir.expanduser().resolve()
     vendor_dir = args.vendor_dir.expanduser().resolve() if args.vendor_dir else None
     try:
+        ref = sources.resolve_ref(args.schema_ref, args.timeout)
+        cache_dir = (args.cache_dir or sources.cache_for(ref)).expanduser().resolve()
         outcome = refresh_sources(
             cache_dir=cache_dir,
             vendor_dir=vendor_dir,
             timeout=args.timeout,
             schema_only=args.schema_only,
             llms_only=args.llms_only,
+            schema_ref=ref,
         )
+        outcome.update(requested_ref=args.schema_ref, schema_ref=ref)
+        if not args.llms_only:
+            digest = outcome["sources"]["schema"]["sha256"]
+            outcome["coverage"] = sources.coverage(ref, digest)
+            warning = sources.coverage_warning(ref, digest)
+            if warning:
+                outcome["notices"].append(warning)
     except (OSError, urllib.error.URLError, ValueError) as exc:
         print(f"Refresh failed: {exc}", file=sys.stderr)
         return 2

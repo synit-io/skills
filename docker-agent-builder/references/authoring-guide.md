@@ -1,36 +1,20 @@
 # Docker Agent authoring guide
 
-## Contents
+## 1. Target and scope
 
-1. Scope and source policy
-2. Canonical document shape
-3. Agents and orchestration
-4. Models and providers
-5. Toolsets
-6. Reusable definitions
-7. MCP and RAG
-8. Commands and skills
-9. Structured output, hooks, permissions, budgets, and flavors
-10. Environment variables and secrets
-11. Formatting and validation
-12. Common failure modes
-
-## 1. Scope and source policy
-
-Docker Agent configuration is declarative YAML consumed by `docker agent` or `docker-agent`. This guide is a compact control reference, not a replacement for the official schema. For any field not shown here, locate its official page through `llms.txt` and validate against the current schema.
-
-The main documentation tracks the repository's `main` branch and may be ahead of a released binary. When compatibility matters, compare the user's CLI version with stable Docker documentation.
+Start with [Docker Agent](https://docs.docker.com/ai/docker-agent/), then use the [feature matrix](coverage.md), [target schema](source-manifest.md) and corresponding CLI. The skill validates YAML. HCL, slash commands, user settings, API requests and eval files have separate entry points.
 
 ## 2. Canonical document shape
 
-This is the single definition of the top-level section order (the validator's `TOP_LEVEL_ORDER`). Use only required sections and keep this order:
+This is a placement map in the formatter's section order, not a runnable file. Include only needed sections. The release schema requires a nonempty `agents` map. This skill additionally requires a quoted `version` and prohibits anchors for portability. Use `--schema-info` for the latest config version of the chosen release.
 
 ```yaml
-# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
 version: "16"
 metadata: {}
 providers: {}
 models: {}
+evaluators: {}
 mcps: {}
 rag: {}
 commands: {}
@@ -44,267 +28,96 @@ flavors: {}
 agents: {}
 ```
 
-`agents` is required and must contain at least one agent. The current official schema determines the latest accepted version; `python3 scripts/validate_agent_yaml.py --schema-info` prints it. The examples in this guide use the bundled snapshot value, which is not a permanent constant.
-
-Minimal pattern:
-
-```yaml
-version: "16"
-
-agents:
-  root:
-    model: openai/gpt-6.1-terra
-    description: General-purpose assistant
-    instruction: |
-      Help the user accurately and concisely.
-    toolsets:
-      - type: think
-```
+Start from [minimal](../assets/templates/minimal.yaml) for a single model or [local controls](../assets/templates/local-controls.yaml) for a synthetic local fixture. No model named `fixture` is assumed to exist. Select an installed model before inference.
 
 ## 3. Agents and orchestration
 
-An agent normally contains:
+Choose a descriptive `agents.<name>`, normally `root`. Set `model` or an external `harness`. A good `description` tells a coordinator when to delegate. Use `instruction` or `instruction_file` exclusively. Both accept one string or a list joined by blank lines. Instruction files must resolve to regular files beneath the local config directory. Inline required instructions for remote or OCI configurations.
 
-- `model`: named model or inline `provider/model` reference.
-- `description`: concise capability summary used for delegation.
-- `instruction` or `instruction_file`: behavior definition. Do not set both.
-- `toolsets`: inline tools.
-- `use_toolsets`, `use_commands`, `use_skills`: references to reusable top-level groups.
-- `sub_agents`: agents the current agent can delegate work to.
-- `handoffs`: agents that can receive the active conversation.
-- `force_handoff`: deterministic next agent after a final response.
-
-Local `sub_agents`, `handoffs`, and `force_handoff` values must match keys under `agents`. External agents use URLs or OCI-style references. Prefer immutable OCI digests for reproducibility.
-
-Use `root` for the entry agent unless the target runtime or invocation explicitly selects another agent.
-
-`instruction_file` paths must be local relative paths inside the configuration directory. Avoid absolute paths and `..` traversal. Use inline block scalars for portable single-file configurations.
+Use `sub_agents` for delegated tasks that return, `handoffs` to transfer the active conversation or `force_handoff` for an unconditional next step. Use `routing` for hook-selected transitions. Verify local names, entry agent and cycles. External sub-agents support OCI, URL and named references. Prefer digest pins and inspect dependencies separately. See [agent controls](advanced.md#agent-controls).
 
 ## 4. Models and providers
 
-Use an inline model for a simple one-off configuration:
+An inline reference splits at the first slash, e.g. `ollama/fixture`. For reuse, specify `models.<id>.provider` and `models.<id>.model`, then use the ID on agents. A bare primary model can resolve through the catalog, but a typo may select an unintended model. Declare bare references in routing, fallback or compaction explicitly. The OpenAI examples preserve the repository's model choice. Check account access and API compatibility first.
 
-```yaml
-model: openai/gpt-6.1-terra
-```
-
-Use named models for reuse or custom settings:
-
-```yaml
-models:
-  primary:
-    provider: openai
-    model: gpt-6.1-terra
-
-agents:
-  root:
-    model: primary
-    description: Coding assistant
-    instruction: |
-      Implement and review code carefully.
-```
-
-The bundled OpenAI examples use GPT-6.1 Terra, the [recommended replacement](https://developers.openai.com/api/docs/deprecations#upcoming-deprecations) for GPT-5 mini. For tool calling, use a current Docker Agent CLI that automatically routes GPT-6 models to the OpenAI Responses API. Leave `temperature` unset for reasoning models unless the selected model and reasoning effort explicitly support it. Use an `OPENAI_API_KEY` with access to the model.
-
-Custom providers define reusable connection defaults:
+Custom defaults belong in `providers`. This fragment needs environment values before use.
 
 ```yaml
 providers:
   internal:
     provider: openai
+    api_type: openai_chatcompletions
     base_url: "${env.INTERNAL_LLM_BASE_URL}"
     token_key: INTERNAL_LLM_API_KEY
 
 models:
   internal-fast:
     provider: internal
-    model: fast-model
+    model: fixture
 ```
 
-`token_key` is the name of an environment variable, not `${env...}`. `base_url`, headers, and tool environments can use interpolation. Do not guess provider-specific fields; consult the model and provider documentation.
-
-Docker Agent also accepts a bare primary model name such as `gpt-4` or `claude`, which the target runtime may resolve through its model catalogue or default provider. Prefer an explicit `provider/model` value or a named entry under `models` for deterministic, portable configurations. In fields documented specifically as “named model or inline provider/model” (for example `compaction_model`, routing targets, and `first_available` candidates), define every bare named reference under `models`.
+Use [model choices](advanced.md#model-choices) to distinguish credentials, routing and failover.
 
 ## 5. Toolsets
 
-This list is the documented copy of the validator's bundled `TOOLSET_TYPES` fallback; the loaded official schema takes precedence at validation time. Current main-branch schema toolset types include:
+The reviewed release enum and CLI toolset types include:
 
 ```text
 mcp, mcp_catalog, script, think, memory, filesystem, file, shell,
-background_jobs, tasks, plan, session_plan, session_context, todo,
-fetch, api, a2a, lsp, user_prompt, openapi, open_url, model_picker,
-background_agents, scheduler, rag, git, webhook
+background_jobs, tasks, plan, calculator, random, datetime, environment,
+session_context, todo, fetch, api, a2a, lsp, user_prompt, openapi, open_url,
+model_picker, background_agents, scheduler, rag, git, webhook
 ```
 
-Type-specific minimums:
+`environment` is enumerated but rejected by the release schema's `anyOf`. See [conflicts](coverage.md#conflicts). `handoff` and `transfer_task` are generated from agent relationships.
 
-- `mcp`: one of `ref`, `command`, or `remote`.
-- `lsp`: `command`.
-- `api`: `api_config`.
-- `webhook`: `webhook_config`.
-- `a2a`, `openapi`, `open_url`: `url`.
-- `model_picker`: `models`.
-- `rag`: typically `ref` to a top-level RAG source or an inline `rag_config` where supported.
-- `script`: `shell` definitions.
+- `mcp` needs exactly one of `ref`, `command` or `remote`. `lsp` needs `command`.
+- `api` requires `api_config` and `webhook` requires `webhook_config`. `a2a`, `openapi` and `open_url` use `url`.
+- `model_picker` requires `models`. `script` defines tools under `shell`. `rag` takes a local `ref` or inline `rag_config`.
+- For `filesystem` or `file`, narrow `allow_list` and set `readonly: true` for inspection. Use a dedicated directory containing only intended inputs. `path` configures persistence for `tasks` and `memory`.
 
-Use only fields accepted for that tool type. For example, `path` is intended for stateful tools such as `memory` or `tasks`; it is not a generic tool field.
+See [tool selection](advanced.md#tool-selection) for type-specific options.
 
-Least-privilege examples:
+## 6. Reuse
 
-```yaml
-toolsets:
-  - type: filesystem
-    readonly: true
-    allow_list:
-      - .
-  - type: think
-```
-
-```yaml
-toolsets:
-  - type: shell
-  - type: filesystem
-```
-
-`readonly` controls mutation; `allow_list` controls which paths can be read. Omitting `allow_list` permits every path reachable by the process. The second example grants broad local execution and write capabilities. Add it only when the task requires them and combine it with permissions and sandboxing appropriate to the environment.
-
-## 6. Reusable definitions
-
-Top-level maps let several agents share one definition:
-
-- `models`: reusable model configurations.
-- `mcps`: reusable MCP servers.
-- `rag`: reusable knowledge sources.
-- `commands`: reusable slash-command groups.
-- `skills`: reusable Docker Agent skill groups.
-- `toolsets`: reusable toolset configurations.
-- `budgets`: shared named resource ceilings.
-
-References must resolve exactly. Inline entries take precedence where the official documentation says overrides are allowed.
+Share `models`, `mcps`, `rag` and `evaluators` by ID. Use `use_commands`, `use_skills`, `use_toolsets` and agent `budgets` to resolve top-level groups. A reusable toolset is a single mapping per name. Inline toolsets come first. Shared MCP/RAG references are resolved after this merge.
 
 ## 7. MCP and RAG
 
-Reusable MCP pattern:
+[Unix socket](../assets/templates/reusable-mcp.yaml) and [stdio](upstream-mcp-definitions.yaml) are static-only examples with deliberately absent local servers. A top-level MCP definition's own `ref` must be a `docker:` catalog reference. A toolset may instead point at a named definition. Limit exposed tools per agent.
 
-```yaml
-mcps:
-  docs:
-    ref: docker:context7
-
-  github:
-    ref: docker:github-official
-    env:
-      GITHUB_PERSONAL_ACCESS_TOKEN: "${env.GITHUB_PERSONAL_ACCESS_TOKEN}"
-
-agents:
-  root:
-    model: openai/gpt-6.1-terra
-    description: Repository assistant
-    instruction: |
-      Research documentation and repository state before editing.
-    toolsets:
-      - type: mcp
-        ref: docs
-      - type: mcp
-        ref: github
-```
-
-An MCP `ref` beginning with `docker:` refers to a Docker MCP catalog item. A plain local name should exist under top-level `mcps`.
-
-Reusable RAG pattern:
-
-```yaml
-rag:
-  project_docs:
-    tool:
-      description: Search project documentation
-    docs:
-      - ./docs
-    strategies:
-      - type: bm25
-
-agents:
-  root:
-    model: openai/gpt-6.1-terra
-    description: Documentation assistant
-    instruction: |
-      Ground answers in the indexed project documentation.
-    toolsets:
-      - type: rag
-        ref: project_docs
-```
-
-RAG strategy fields change more often than the core agent shape. Consult the current RAG page and schema before adding embeddings, dimensions, hybrid fusion, or reranking.
+Use [BM25](../assets/templates/local-knowledge.yaml) with the adjacent [synthetic notes](../assets/templates/docs/samples.md). RAG definitions place `docs` and `strategies` directly under the source name. See [retrieval](advanced.md#retrieval) for hybrid search and limits.
 
 ## 8. Commands and skills
 
-Define reusable command groups under `commands` and reference them with `use_commands`. Define reusable Docker Agent skill groups under `skills` and reference them with `use_skills`.
+Define shared groups at the top level and opt in per agent. [Commands and skills](advanced.md#commands-and-skills) explains client differences, discovery, inline definitions and fork scope. Docker Agent runtime skills are separate from this authoring skill.
 
-Do not confuse this packaged Codex/ChatGPT skill with Docker Agent's own runtime `skills` configuration. The generated YAML must follow Docker Agent's schema for that section.
+## 9. Output, hooks and limits
 
-## 9. Structured output, hooks, permissions, budgets, and flavors
+Use agent `structured_output` with `name` and a JSON Schema object. For strict output include every property in `required` and decide `additionalProperties` deliberately. Compare [native](../assets/templates/structured-output.yaml) and [tool enforcement](../assets/templates/local-team.yaml).
 
-`structured_output` belongs on an agent and requires a `name` plus a JSON Schema object. When strict output is requested, define every required property explicitly and set `additionalProperties` deliberately.
-
-Hooks execute deterministic commands or built-ins at lifecycle points. Treat command hooks as executable code: quote safely, avoid interpolating untrusted input into a shell, and use the narrowest event and matcher.
-
-Permissions control whether tools are allowed, denied, or require approval. They are client-side policy, not a security boundary or filesystem sandbox. Do not enable autonomous or broad allow behavior unless the user explicitly requests it and understands the risk.
-
-Top-level `budget` applies run-wide ceilings. Named top-level `budgets` are shared pots referenced from an agent's `budgets` list; every referenced name must exist.
-
-`flavors` are named merge patches applied at runtime. Arrays replace by default; `key+` appends and `key-` removes. Validate the base document and each intended flavor combination with the target runtime.
+Hooks can invoke commands, built-ins, models or evaluators on supported events. Review [control flow](advanced.md#control-flow) and [isolation](runtime.md#isolation) before granting tools. Named budgets share a ceiling. Flavors patch the base in activation order. Verify each intended combination separately.
 
 ## 10. Environment variables and secrets
 
-This section is the single definition of the secrets rules; SKILL.md and README.md point here.
-
-Never place a secret value in the YAML: no API keys, access tokens, passwords, private keys, connection strings with passwords, or `--token=value` command arguments. Use `${env.NAME}` interpolation for ordinary configuration values, optionally prefixed by an authentication scheme:
+Keep credentials out of YAML, arguments, URLs, prompts and reports. For supported interpolation fields use `${env.NAME}` or an auth scheme plus that expression. `token_key` holds an environment variable *name*. Use placeholders only in fields that actually expand them. A literal secret can leak even when it passes pattern checks.
 
 ```yaml
-env:
-  SERVICE_TOKEN: "${env.SERVICE_TOKEN}"
 headers:
   Authorization: "Bearer ${env.SERVICE_TOKEN}"
 ```
 
-For a provider `token_key`, write the environment variable name itself rather than an interpolation:
-
-```yaml
-providers:
-  internal:
-    provider: openai
-    base_url: "${env.INTERNAL_LLM_BASE_URL}"
-    token_key: INTERNAL_LLM_API_KEY
-```
-
-Avoid example strings that look like live keys; the security gate flags known credential shapes anywhere in the file (see `validation-contract.md`). Document required variable names separately and never print secret values in delivery notes.
-
-Common provider defaults include environment variables such as `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, and `GOOGLE_API_KEY`, but confirm the selected provider's official documentation.
-
-Treat shell execution, filesystem writes, webhooks, API tools, remote MCP servers, and broad autonomous permissions as privileged capabilities. Grant only what the requested workflow needs, and constrain `filesystem` and `file` tools with `allow_list` unless broad host access is explicitly required (section 5).
+Provider defaults and implicit login requirements are separate from syntactic references. Check the [secret sources](runtime.md#isolation). Treat hooks, tool installers, scripts, MCP, remote content and prompt expansion as privileged.
 
 ## 11. Formatting and validation
 
-This section is the single definition of the formatting rules that `validate_agent_yaml.py --fix` enforces; other documents link here.
+- Put the official editor hint for the target first. The default matches section 2. `--fix` aligns the header when validating an official target.
+- Keep the order in section 2. The formatter orders agent, model and toolset fields. Use two spaces per level and indent sequences under the key.
+- Use block collections and literal `|` for multiline instructions. Quote version strings, interpolations and ambiguous colon values. Avoid aliases, anchors and duplicate keys.
+- Use LF with a final newline. Preserve whitespace in scalars. Do not add tabs or trailing whitespace elsewhere.
 
-- Official schema comment on the first non-empty line: `# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/main/agent-schema.json`.
-- Top-level sections in the order of section 2; agent, model, and toolset fields in the validator's canonical order (`--fix` applies it and keeps comments next to their keys).
-- Two spaces per mapping level; sequences indented under their key.
-- Block style everywhere in final output; no flow mappings or arrays.
-- `|` block scalars for multi-line instructions.
-- Quote values containing `${...}`, ambiguous colons, and the `version` value (the schema declares it as a string).
-- No YAML anchors, aliases, or duplicate keys.
-- No tabs or trailing whitespace outside scalar content; LF line endings; one final newline. Whitespace inside a block scalar is content and is preserved.
+Run the entry point after each edit. See [the validation contract](validation-contract.md) for what it can prove.
 
-Run the bundled validator with the official schema after every change. The gates it applies, how to read its result, and its exit codes are defined in `validation-contract.md`.
+## 12. Failure triage
 
-## 12. Common failure modes
-
-- **`Additional properties are not allowed`**: a field is misspelled, placed at the wrong level, or unsupported by the target schema.
-- **Named model not found**: use `provider/model` inline or define the bare name under `models`.
-- **Local sub-agent not found**: add the agent under `agents` or change the value to an explicit external reference.
-- **MCP missing ref/command/remote**: provide exactly the intended connection method.
-- **Tool-specific field rejected**: move or remove a field that is not valid for the selected `type`.
-- **Environment variable missing**: keep the YAML secret-free, document and set the variable outside the file, then rerun dry-run.
-- **Main docs feature rejected by installed CLI**: inspect `docker agent version`, use stable docs for that release, or upgrade intentionally.
-- **Schema passes but execution fails**: check model credentials, local model availability, command paths, MCP binaries, network access, and referenced files.
+Locate the exact YAML path. Check nesting, release availability and local references before changing values. Separate provider setup, local paths and missing dependencies from validation failures. Inspect `debug config` only on trusted local copies and redact its output. Check target release notes for removed fields before migrating. Never lower a version simply to silence a removed-key diagnostic.

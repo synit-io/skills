@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+models:
+  primary:
+    provider: ollama
+    model: fixture
+    max_tokens: 512
+    stream_idle_timeout: 30s
+    routing:
+      - model: specialist
+        examples:
+          - Compare the two measurements.
+    context_window: 8192
+    capabilities:
+      image: false
+  specialist:
+    provider: ollama
+    model: fixture-specialist
+  available:
+    first_available:
+      - primary
+      - specialist
+
+agents:
+  root:
+    model: available
+    fallback:
+      models:
+        - specialist
+      retries: 1
+      cooldown: 30s
+    description: Summarize two synthetic measurements
+    instruction: Use only the given measurements.
+    max_iterations: 3
+    compaction_threshold: 0.8
+    compaction_model: specialist

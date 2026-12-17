@@ -1,0 +1,52 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json
+
+version: "16"
+
+# Static fixture only. Replace synthetic providers and verify dimensions before use.
+providers:
+  fixture:
+    provider: openai
+    api_type: openai_chatcompletions
+    base_url: "https://model.invalid/v1"
+    token_key: FIXTURE_MODEL_KEY
+
+models:
+  summary:
+    provider: fixture
+    model: summary-fixture
+
+rag:
+  notes:
+    tool:
+      description: Search the synthetic notes using keywords and vectors
+    docs:
+      - ./docs
+    strategies:
+      - type: chunked-embeddings
+        embedding_model: dmr/ai/fixture-embeddings
+        vector_dimensions: 384
+        limit: 4
+        chunking:
+          size: 400
+          overlap: 40
+      - type: bm25
+        limit: 4
+    results:
+      fusion:
+        strategy: rrf
+        k: 60
+      deduplicate: true
+      limit: 2
+      reranking:
+        model: dmr/ai/fixture-reranker
+        top_k: 2
+        threshold: 0.3
+
+agents:
+  root:
+    model: summary
+    description: Compare values from the synthetic notes
+    instruction: Cite the note containing each number.
+    toolsets:
+      - type: rag
+        ref: notes
