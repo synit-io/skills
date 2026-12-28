@@ -15,7 +15,7 @@ from refresh_official_sources import validate_schema
 DOCS = "https://docs.docker.com/ai/docker-agent/"
 MATRIX = Path(__file__).resolve().parents[1] / "references/coverage.md"
 MATRIX_SHA256 = "4a080a826b3de0270fd60c82d3bd02cf636e3c777aca5ceff9707d3c6e4e7770"
-REVIEWED_COMMIT = "f8d136f584cb2aceae24624e4ebc904b985774f8"
+REVIEWED_COMMIT = "314c86f5063c06e5a1c87ca4949d363be9baf5a8"
 PROVIDERS = "pkg/model/provider/catalog/providers.json"
 
 
