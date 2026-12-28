@@ -205,6 +205,7 @@ TOOLSET_ORDER = [
     "file_types",
     "timeout",
     "max_output_bytes",
+    "allowed_header_origins",
     "escape_html",
     "sudo_askpass",
     "recall",
