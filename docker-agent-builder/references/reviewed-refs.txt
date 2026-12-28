@@ -1,0 +1,6 @@
+# Refs validated by the official-schema job in .github/workflows/docker-agent-builder.yml.
+# One ref per line; blank lines and lines starting with # are ignored.
+# The stable pin is promoted mechanically by scripts/promote_release.py and must stay
+# in sync with REVIEWED_RELEASE in scripts/_sources.py. "main" tracks the preview.
+v1.171.0
+main

@@ -42,6 +42,6 @@ Report target tag, coverage status, schema digest, config version, findings, dry
 ## Resource map
 
 - `references/coverage.md`, `references/authoring-guide.md`, `references/advanced.md` and `references/runtime.md` guide feature choices.
-- `references/source-manifest.md`, `references/validation-contract.md` and `scripts/refresh_official_sources.py` and `scripts/check_drift.py` govern source selection and checks. `references/core-schema.json` is diagnostic only.
+- `references/source-manifest.md`, `references/validation-contract.md`, `references/reviewed-refs.txt` and `scripts/refresh_official_sources.py` and `scripts/check_drift.py` govern source selection and checks. `references/core-schema.json` is diagnostic only.
 - `assets/templates/` includes local synthetic fixtures. `references/upstream-mcp-definitions.yaml` is a static-only adaptation. See `references/THIRD_PARTY_NOTICES.md` and `references/docker-agent-LICENSE.txt`.
 - `scripts/validate_agent_yaml.py` is the YAML entry point. Run `tests/test_validator.py` and `tests/test_versions.py` offline and `tests/check_release.py` with the reviewed schema as described in README.md.

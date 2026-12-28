@@ -103,7 +103,6 @@ jobs:
     permissions:
       contents: write
       pull-requests: write
-      workflows: write
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
@@ -140,13 +139,34 @@ jobs:
             --base main \
             --head "$BRANCH"
 
+  # Read the reviewed ref pins from the tracked file. Keeping the pin out of this
+  # workflow lets auto-promote push with GITHUB_TOKEN alone — workflow-file edits
+  # would need a PAT with the workflows scope, which permissions: cannot grant.
+  pins:
+    runs-on: ubuntu-latest
+    outputs:
+      refs: ${{ steps.refs.outputs.refs }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - id: refs
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json
+          path = 'docker-agent-builder/references/reviewed-refs.txt'
+          refs = [l.strip() for l in open(path) if l.strip() and not l.startswith('#')]
+          print('refs=' + json.dumps(refs))
+          EOF
+
   # Release checks and main drift use separate caches.
   official-schema:
+    needs: pins
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        ref: [v1.171.0, main]
+        ref: ${{ fromJSON(needs.pins.outputs.refs) }}
     continue-on-error: ${{ github.event_name == 'pull_request' }}
     defaults:
       run:

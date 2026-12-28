@@ -33,7 +33,7 @@ REPO_ROOT = ROOT.parent
 SOURCES_PY = SCRIPT_DIR / "_sources.py"
 CHECK_DRIFT_PY = SCRIPT_DIR / "check_drift.py"
 CHECK_RELEASE_PY = ROOT / "tests" / "check_release.py"
-CI_WORKFLOW = REPO_ROOT / ".github" / "workflows" / "docker-agent-builder.yml"
+REVIEWED_REFS = ROOT / "references" / "reviewed-refs.txt"
 SOURCE_MANIFEST = ROOT / "references" / "source-manifest.md"
 COVERAGE_MD = ROOT / "references" / "coverage.md"
 
@@ -173,17 +173,18 @@ def update_check_release_py(content: str, data: dict, pins: dict) -> tuple[str, 
     return new_content, changes
 
 
-def update_ci_workflow(content: str, data: dict, pins: dict) -> tuple[str, list[str]]:
-    """Update CI workflow matrix ref. Returns (new_content, changes)."""
+def update_reviewed_refs(content: str, data: dict, pins: dict) -> tuple[str, list[str]]:
+    """Update the stable pin in reviewed-refs.txt. Returns (new_content, changes)."""
     changes = []
     old_release = pins.get("old_release", "")
 
-    old_pattern = f"ref: [{old_release}, main]"
-    new_pattern = f"ref: [{data['tag']}, main]"
-
-    new_content = content.replace(old_pattern, new_pattern)
+    new_content = re.sub(
+        rf"(?m)^{re.escape(old_release)}$",
+        data["tag"],
+        content,
+    )
     if new_content != content:
-        changes.append(f"  CI matrix ref: [{old_release}, main] -> [{data['tag']}, main]")
+        changes.append(f"  reviewed-refs.txt stable ref: {old_release} -> {data['tag']}")
 
     return new_content, changes
 
@@ -267,7 +268,7 @@ def promote(tag: str, timeout: float, dry_run: bool) -> dict:
         (SOURCES_PY, update_sources_py),
         (CHECK_DRIFT_PY, update_check_drift_py),
         (CHECK_RELEASE_PY, update_check_release_py),
-        (CI_WORKFLOW, update_ci_workflow),
+        (REVIEWED_REFS, update_reviewed_refs),
         (SOURCE_MANIFEST, update_source_manifest),
     ]
 
