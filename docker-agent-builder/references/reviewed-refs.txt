@@ -2,5 +2,5 @@
 # One ref per line; blank lines and lines starting with # are ignored.
 # The stable pin is promoted mechanically by scripts/promote_release.py and must stay
 # in sync with REVIEWED_RELEASE in scripts/_sources.py. "main" tracks the preview.
-v1.171.0
+v1.174.0
 main

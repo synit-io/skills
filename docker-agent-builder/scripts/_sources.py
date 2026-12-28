@@ -31,8 +31,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-REVIEWED_RELEASE = "v1.171.0"
-REVIEWED_SCHEMA_SHA256 = "04c80dbb3efd0d8da7af6c0b6ab7982f210250403d9020badc00c385e831abb8"
+REVIEWED_RELEASE = "v1.174.0"
+REVIEWED_SCHEMA_SHA256 = "e637132b19f42dc76d252ffa0ca2368308b9627ffe4411d67864d661540407e5"
 REPO_API = "https://api.github.com/repos/docker/docker-agent"
 LATEST_URL = REPO_API + "/releases/latest"
 TAG_PATTERN = r"v[0-9]+\.[0-9]+\.[0-9]+"

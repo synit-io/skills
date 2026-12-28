@@ -22,7 +22,7 @@ from check_drift import DOCS, ArticleLinks, matrix_articles  # noqa: E402
 
 TAG = sources.REVIEWED_RELEASE
 SCHEMA_SHA = sources.REVIEWED_SCHEMA_SHA256
-LINUX_AMD64_SHA = "f59be52becdf5c760a4b690a74bdfc755e9a23c54f69c45740e090f68c7d3969"
+LINUX_AMD64_SHA = "8cdfd58a2cbebddeb702204c17cf0185740d4c51d06e65dc6cbc5a75180ea1eb"
 MATRIX = (ROOT / "references/coverage.md").read_text(encoding="utf-8")
 
 

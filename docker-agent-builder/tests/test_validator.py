@@ -39,7 +39,7 @@ import validate_agent_yaml as validator  # noqa: E402
 VALIDATOR = SCRIPTS / "validate_agent_yaml.py"
 SCHEMA_COMMENT = (
     "# yaml-language-server: $schema="
-    "https://raw.githubusercontent.com/docker/docker-agent/v1.171.0/agent-schema.json"
+    "https://raw.githubusercontent.com/docker/docker-agent/v1.174.0/agent-schema.json"
 )
 OFFICIAL_SCHEMA = {
     "title": "Docker Agent Configuration",
@@ -1569,7 +1569,7 @@ class ReleaseTests(ValidatorTestCase):
             args = [str(path), "--cache-dir", directory, "--docker-check", "off", "--json"]
             code, out, _ = self.run_main(*args, "--offline")
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(out)["schema"]["schema_ref"], "v1.171.0")
+            self.assertEqual(json.loads(out)["schema"]["schema_ref"], "v1.174.0")
             code, _, _ = self.run_main(*args, "--schema-ref", "main", "--offline")
             self.assertEqual(code, 2)
             with mock.patch.object(sources, "fetch_bytes", return_value=json.dumps(OFFICIAL_SCHEMA).encode()) as fetch:
